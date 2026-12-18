@@ -9,6 +9,7 @@ import { SAMPLE_RECIPES } from './sample.js';
 import { renderImport, takeImportDraft } from './import.js';
 import { getSettings, saveSettings } from './importers.js';
 import { AI_MODELS, aiTestKey } from './ai.js';
+import { editImage } from './imageedit.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
   'Nagerecht', 'Gebak', 'Brood', 'Snack', 'Saus', 'Drank'];
@@ -405,6 +406,7 @@ async function renderEdit(id, draft = null) {
         <div class="photo-preview" id="photo-preview">${photo ? `<img src="${photo}" alt="">` : '<span>Geen foto</span>'}</div>
         <div>
           <label class="btn">Foto kiezen<input type="file" accept="image/*" id="photo" hidden></label>
+          <button type="button" class="btn" id="photo-edit" ${photo ? '' : 'hidden'}>Bijsnijden of draaien</button>
           <button type="button" class="btn link" id="photo-remove" ${photo ? '' : 'hidden'}>Foto verwijderen</button>
         </div>
       </div>
@@ -480,16 +482,29 @@ async function renderEdit(id, draft = null) {
     const file = e.target.files[0];
     if (!file) return;
     try {
+      e.target.value = '';
+      const edited = await editImage(file, { title: 'Receptfoto bijsnijden' });
       preview.innerHTML = '<span>Bezig…</span>';
-      photo = await resizeImage(file);
+      photo = await resizeImage(edited || file);
       preview.innerHTML = `<img src="${photo}" alt="">`;
       removeBtn.hidden = false;
+      editBtn.hidden = false;
       dirty = true;
     } catch (err) {
       preview.innerHTML = '<span>Foto kon niet worden gelezen</span>';
     }
   };
+  const editBtn = app.querySelector('#photo-edit');
+  editBtn.onclick = async () => {
+    if (!photo) return;
+    const edited = await editImage(photo, { title: 'Receptfoto bijsnijden' });
+    if (!edited) return;
+    photo = await resizeImage(edited);
+    preview.innerHTML = `<img src="${photo}" alt="">`;
+    dirty = true;
+  };
   removeBtn.onclick = () => {
+    editBtn.hidden = true;
     photo = '';
     preview.innerHTML = '<span>Geen foto</span>';
     removeBtn.hidden = true;
