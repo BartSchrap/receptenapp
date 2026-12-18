@@ -1,0 +1,388 @@
+// Bronnen inlezen: webpagina's, afbeeldingen (tekstherkenning), Word, PDF en tekstbestanden.
+// Zware onderdelen (tekstherkenning, PDF) worden pas geladen als je ze gebruikt.
+
+import { resizeImage } from './util.js';
+
+// ---------- Webpagina's ophalen ----------
+
+// Een website mag je vanuit een andere website meestal niet direct ophalen (CORS).
+// Daarom proberen we eerst direct, en daarna een paar gratis doorgeefdiensten.
+// In de instellingen kun je een eigen doorgeefdienst opgeven (bijv. een gratis Cloudflare Worker).
+const PUBLIC_PROXIES = [
+  { name: 'jina', url: u => `https://r.jina.ai/${u}`, headers: { 'X-Return-Format': 'html' } },
+  { name: 'allorigins', url: u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
+  { name: 'codetabs', url: u => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}` },
+];
+
+export function getSettings() {
+  try { return JSON.parse(localStorage.getItem('importSettings')) || {}; } catch (e) { return {}; }
+}
+export function saveSettings(s) {
+  localStorage.setItem('importSettings', JSON.stringify(s));
+}
+
+function proxies() {
+  const own = (getSettings().proxy || '').trim();
+  const list = [];
+  if (own) {
+    list.push({ name: 'eigen', url: u => own.includes('{url}') ? own.replace('{url}', encodeURIComponent(u)) : own + encodeURIComponent(u) });
+  }
+  return [...list, ...PUBLIC_PROXIES];
+}
+
+async function fetchWithTimeout(url, opts = {}, ms = 15000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function looksLikePage(html) {
+  return typeof html === 'string' && html.length > 500 && /<(html|head|body|script|div)/i.test(html);
+}
+
+// Sommige sites (bijv. Albert Heijn) blokkeren ophalen door een dienst en tonen dan een foutpagina.
+function isBlockedPage(html) {
+  const head = html.slice(0, 4000);
+  return /<title>[^<]*(access (blocked|denied)|attention required|just a moment|forbidden|captcha|are you a robot|toegang geweigerd)/i.test(head);
+}
+
+// Haalt de HTML van een webpagina op. onStatus krijgt korte voortgangsberichten.
+export async function fetchPage(url, onStatus = () => {}) {
+  const errors = [];
+  let blocked = false;
+  try {
+    onStatus('Pagina ophalen…');
+    const res = await fetchWithTimeout(url, {}, 8000);
+    if (res.ok) {
+      const html = await res.text();
+      if (looksLikePage(html) && !isBlockedPage(html)) return html;
+    }
+  } catch (e) { errors.push('direct: ' + e.message); }
+  for (const p of proxies()) {
+    try {
+      onStatus(`Pagina ophalen via ${p.name}…`);
+      const res = await fetchWithTimeout(p.url(url), { headers: p.headers || {} });
+      if (!res.ok) { errors.push(`${p.name}: ${res.status}`); continue; }
+      const html = await res.text();
+      if (looksLikePage(html) && !isBlockedPage(html)) return html;
+      if (isBlockedPage(html)) { blocked = true; errors.push(`${p.name}: de website blokkeert het ophalen`); continue; }
+      errors.push(`${p.name}: lege of onbruikbare pagina`);
+    } catch (e) { errors.push(`${p.name}: ${e.name === 'AbortError' ? 'te traag' : e.message}`); }
+  }
+  const err = new Error(blocked
+    ? 'Deze website laat de app de pagina niet ophalen. Open het recept in Safari, kopieer de tekst (of maak screenshots) en gebruik "Tekst plakken" of "Foto of scan".'
+    : 'De pagina kon niet worden opgehaald. Controleer de link, of kopieer de tekst van het recept en gebruik "Tekst plakken".');
+  err.blocked = blocked;
+  err.details = errors;
+  throw err;
+}
+
+// Haalt een afbeelding op en verkleint hem tot een foto voor in de app.
+export async function fetchImageAsPhoto(url) {
+  if (!url) return '';
+  const tries = [
+    url,
+    `https://images.weserv.nl/?url=${encodeURIComponent(url)}&w=1600&h=1600&fit=inside&output=jpg`,
+    ...proxies().filter(p => p.name !== 'jina').map(p => p.url(url)),
+  ];
+  for (const u of tries) {
+    try {
+      const res = await fetchWithTimeout(u, {}, 12000);
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      if (!/^image\//.test(blob.type) && blob.size < 2000) continue;
+      return await resizeImage(new File([blob], 'foto', { type: blob.type || 'image/jpeg' }));
+    } catch (e) { /* volgende proberen */ }
+  }
+  return '';
+}
+
+// ---------- Tekstherkenning (OCR) in de browser ----------
+
+let tesseractLoading = null;
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Kon ' + src + ' niet laden'));
+    document.head.appendChild(s);
+  });
+}
+
+function vendorUrl(path) {
+  return new URL('../vendor/' + path, import.meta.url).href;
+}
+
+// Maakt een afbeelding geschikt voor tekstherkenning: niet te groot, grijs, met wat extra contrast.
+async function prepareForOcr(file) {
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return file;
+  const max = 2400;
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * scale);
+  const h = Math.round(bmp.height * scale);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.filter = 'grayscale(1) contrast(1.25)';
+  ctx.drawImage(bmp, 0, 0, w, h);
+  bmp.close && bmp.close();
+  return c;
+}
+
+export async function ocrImages(files, onStatus = () => {}) {
+  if (!tesseractLoading) tesseractLoading = loadScript(vendorUrl('tesseract/tesseract.min.js'));
+  onStatus('Tekstherkenning laden (eenmalig ongeveer 7 MB)…');
+  await tesseractLoading;
+  let current = 0;
+  const worker = await window.Tesseract.createWorker('nld', 1, {
+    workerPath: vendorUrl('tesseract/worker.min.js'),
+    corePath: vendorUrl('tesseract/core'),
+    langPath: vendorUrl('tesseract/lang'),
+    gzip: true,
+    logger: m => {
+      if (m.status === 'recognizing text') onStatus(`Tekst herkennen${files.length > 1 ? ` (foto ${current + 1} van ${files.length})` : ''}: ${Math.round(m.progress * 100)}%`);
+      else if (/load|initializ/i.test(m.status)) onStatus('Tekstherkenning starten…');
+    },
+  });
+  try {
+    // Pagina's met kolommen en losse blokken: automatische indeling.
+    await worker.setParameters({ preserve_interword_spaces: '1' });
+    const texts = [];
+    for (current = 0; current < files.length; current++) {
+      const img = await prepareForOcr(files[current]);
+      const { data } = await worker.recognize(img);
+      texts.push(cleanOcr(data.text));
+    }
+    return texts.join('\n\n');
+  } finally {
+    worker.terminate();
+  }
+}
+
+function cleanOcr(t) {
+  return String(t || '')
+    .replace(/(?<=[a-zà-ÿ])\|(?=[a-zà-ÿ])/g, 'l')
+    .replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl')
+    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// ---------- Bestanden ----------
+
+export function fileKind(file) {
+  const name = (file.name || '').toLowerCase();
+  const type = file.type || '';
+  if (type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif|bmp|tiff?)$/.test(name)) return 'image';
+  if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  if (name.endsWith('.docx') || type.includes('wordprocessingml')) return 'docx';
+  if (name.endsWith('.odt') || type.includes('opendocument.text')) return 'odt';
+  if (name.endsWith('.doc') || type === 'application/msword') return 'doc';
+  if (name.endsWith('.rtf') || type.includes('rtf')) return 'rtf';
+  if (/\.(html?|webarchive|mhtml?)$/.test(name) || type === 'text/html') return 'html';
+  if (/\.(txt|md|markdown|text)$/.test(name) || type.startsWith('text/')) return 'text';
+  if (name.endsWith('.json')) return 'json';
+  return 'unknown';
+}
+
+// Minimale zip-lezer (Word- en OpenOffice-bestanden zijn zip-bestanden).
+async function readZip(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const dv = new DataView(buf.buffer);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('Dit bestand is geen geldig Word-document.');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const entries = {};
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = dec.decode(buf.subarray(p + 46, p + 46 + nameLen));
+    entries[name] = { method, csize, local };
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return {
+    names: Object.keys(entries),
+    async get(name, asText = true) {
+      const e = entries[name];
+      if (!e) return null;
+      const lnameLen = dv.getUint16(e.local + 26, true);
+      const lextraLen = dv.getUint16(e.local + 28, true);
+      const start = e.local + 30 + lnameLen + lextraLen;
+      const data = buf.subarray(start, start + e.csize);
+      let out;
+      if (e.method === 0) out = data;
+      else if (e.method === 8) {
+        if (typeof DecompressionStream === 'undefined') throw new Error('Deze browser kan Word-bestanden niet uitpakken. Werk je browser bij.');
+        const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        out = new Uint8Array(await new Response(stream).arrayBuffer());
+      } else throw new Error('Onbekende compressie in dit bestand.');
+      return asText ? new TextDecoder().decode(out) : out;
+    },
+  };
+}
+
+const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+async function docxToText(file) {
+  const zip = await readZip(file);
+  const xml = await zip.get('word/document.xml');
+  if (!xml) throw new Error('Geen tekst gevonden in dit Word-document.');
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const lines = [];
+  const paras = doc.getElementsByTagNameNS(W_NS, 'p');
+  for (const p of paras) {
+    let line = '';
+    const walk = node => {
+      for (const ch of node.childNodes) {
+        if (ch.namespaceURI === W_NS) {
+          if (ch.localName === 't') line += ch.textContent;
+          else if (ch.localName === 'tab') line += '\t';
+          else if (ch.localName === 'br' || ch.localName === 'cr') line += '\n';
+          else if (ch.localName === 'p') continue; // geneste alinea's (tekstvakken) apart
+          else walk(ch);
+        } else if (ch.nodeType === 1) walk(ch);
+      }
+    };
+    walk(p);
+    // Opsommingen en nummering uit Word als streepje bewaren, zodat ze als lijst herkend worden.
+    const isList = p.getElementsByTagNameNS(W_NS, 'numPr').length > 0;
+    const style = p.getElementsByTagNameNS(W_NS, 'pStyle')[0]?.getAttributeNS(W_NS, 'val') || '';
+    if (/^(Heading|Kop|Title|Titel)/i.test(style) && line.trim()) lines.push('');
+    lines.push((isList && line.trim() ? '- ' : '') + line);
+  }
+  // Eerste afbeelding uit het document, als mogelijke receptfoto.
+  const media = zip.names.filter(n => /^word\/media\/.+\.(jpe?g|png)$/i.test(n));
+  let image = null;
+  if (media.length) {
+    const bytes = await zip.get(media[0], false);
+    image = new File([bytes], media[0].split('/').pop(), { type: /png$/i.test(media[0]) ? 'image/png' : 'image/jpeg' });
+  }
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), image };
+}
+
+async function odtToText(file) {
+  const zip = await readZip(file);
+  const xml = await zip.get('content.xml');
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const lines = [];
+  const TEXT_NS = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
+  for (const el of doc.getElementsByTagNameNS(TEXT_NS, '*')) {
+    if (el.localName === 'p' || el.localName === 'h') {
+      const inList = el.parentNode && el.parentNode.localName === 'list-item';
+      lines.push((inList ? '- ' : '') + el.textContent);
+    }
+  }
+  return { text: lines.join('\n').trim(), image: null };
+}
+
+function rtfToText(rtf) {
+  return rtf
+    .replace(/\\par[d]?/g, '\n')
+    .replace(/\\'([0-9a-f]{2})/gi, (_, h) => new TextDecoder('windows-1252').decode(new Uint8Array([parseInt(h, 16)])))
+    .replace(/\\u(-?\d+)\??/g, (_, n) => String.fromCharCode(n < 0 ? 65536 + Number(n) : Number(n)))
+    .replace(/\{\\\*[^{}]*\}/g, '')
+    .replace(/\\[a-z]+-?\d* ?/gi, '')
+    .replace(/[{}]/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+let pdfjsPromise = null;
+async function loadPdfjs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import(vendorUrl('pdfjs/pdf.min.mjs')).then(m => {
+      m.GlobalWorkerOptions.workerSrc = vendorUrl('pdfjs/pdf.worker.min.mjs');
+      return m;
+    });
+  }
+  return pdfjsPromise;
+}
+
+async function pdfToText(file, onStatus) {
+  onStatus('PDF openen…');
+  const pdfjs = await loadPdfjs();
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const pages = Math.min(pdf.numPages, 20);
+  const texts = [];
+  for (let i = 1; i <= pages; i++) {
+    onStatus(`PDF lezen: pagina ${i} van ${pages}…`);
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    // Tekststukjes op dezelfde hoogte samenvoegen tot regels.
+    let line = '';
+    let lastY = null;
+    const lines = [];
+    for (const it of content.items) {
+      const y = Math.round(it.transform[5]);
+      if (lastY !== null && Math.abs(y - lastY) > 3) { lines.push(line); line = ''; }
+      line += (line && !line.endsWith(' ') && it.str && !it.str.startsWith(' ') ? ' ' : '') + it.str;
+      if (it.hasEOL) { lines.push(line); line = ''; lastY = null; continue; }
+      lastY = y;
+    }
+    if (line) lines.push(line);
+    texts.push(lines.map(l => l.trim()).filter(Boolean).join('\n'));
+  }
+  const text = texts.join('\n\n').trim();
+  if (text.replace(/\s/g, '').length > 40) return { text, image: null, pdf };
+  return { text: '', image: null, pdf, scanned: true };
+}
+
+// Rendert PDF-pagina's naar afbeeldingen (voor gescande PDF's).
+export async function pdfToImages(pdf, onStatus = () => {}) {
+  const out = [];
+  const pages = Math.min(pdf.numPages, 10);
+  for (let i = 1; i <= pages; i++) {
+    onStatus(`PDF-pagina ${i} omzetten…`);
+    const page = await pdf.getPage(i);
+    const vp = page.getViewport({ scale: 2 });
+    const c = document.createElement('canvas');
+    c.width = vp.width; c.height = vp.height;
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+    out.push(new File([blob], `pagina-${i}.jpg`, { type: 'image/jpeg' }));
+  }
+  return out;
+}
+
+// Leest een bestand en geeft { text, html, image, images } terug.
+export async function readFile(file, onStatus = () => {}) {
+  const kind = fileKind(file);
+  switch (kind) {
+    case 'docx': onStatus('Word-document lezen…'); return docxToText(file);
+    case 'odt': onStatus('Document lezen…'); return odtToText(file);
+    case 'rtf': return { text: rtfToText(await file.text()) };
+    case 'html': return { html: await file.text() };
+    case 'text': return { text: await file.text() };
+    case 'pdf': return pdfToText(file, onStatus);
+    case 'image': return { images: [file] };
+    case 'doc': throw new Error('Oude Word-bestanden (.doc) kan de app niet lezen. Open het bestand in Word of Pages en bewaar het als .docx, of kopieer de tekst en plak die hier.');
+    case 'json': throw new Error('Een back-upbestand zet je terug via Instellingen en back-up.');
+    default: {
+      const t = await file.text().catch(() => '');
+      if (t && !/[\u0000-\u0008]/.test(t.slice(0, 1000))) return { text: t };
+      throw new Error('Dit soort bestand wordt niet ondersteund. Probeer Word (.docx), PDF, tekst of een foto.');
+    }
+  }
+}
+
+// Afbeeldingen omzetten naar base64 voor de AI (verkleind om kosten laag te houden).
+export async function imageToBase64(file, max = 1600) {
+  const dataUrl = await resizeImage(file, max, 0.85);
+  return dataUrl.split(',')[1];
+}
