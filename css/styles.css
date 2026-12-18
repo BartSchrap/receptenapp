@@ -371,3 +371,9 @@ body.no-scroll { overflow: hidden; }
 .layout-choice legend { font-size: .85rem; color: var(--muted); padding: 0 4px; }
 .layout-choice input[type=radio] { width: 20px; height: 20px; min-height: 0; margin: 0 8px 0 0; accent-color: var(--accent); }
 .layout-choice label { display: inline-flex; align-items: center; }
+
+/* Voorbeeld van ingrediënten en stappen in het formulier */
+.list-preview:empty { display: none; }
+.list-preview { background: var(--card, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 8px; margin-top: -4px; }
+.list-preview > p { margin: 8px 0 4px; font-size: .85rem; }
+.list-preview .steps li { padding: 6px 0; }

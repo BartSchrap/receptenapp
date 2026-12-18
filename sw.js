@@ -1,7 +1,7 @@
 // Service worker: maakt de app offline bruikbaar.
 // De bestanden voor tekstherkenning en PDF (vendor/) worden pas bewaard als je ze een keer gebruikt.
 // Verhoog CACHE bij elke nieuwe versie, dan halen apparaten de update op.
-const CACHE = 'recepten-v0.4.4';
+const CACHE = 'recepten-v0.4.5';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/util.js', './js/render.js', './js/cook.js', './js/timers.js', './js/sample.js',
