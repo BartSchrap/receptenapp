@@ -3,7 +3,7 @@
 
 import { esc, resizeImage } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported } from './parse.js';
-import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64 } from './importers.js';
+import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64, getSettings } from './importers.js';
 import { aiAvailable, aiExtract } from './ai.js';
 import { editImage } from './imageedit.js';
 
@@ -173,7 +173,7 @@ export function renderImport(app, header, initialTab) {
   }
 
   async function finishFromText(text, ctx = {}) {
-    const r = parseRecipeText(text, { fallbackTitle: ctx.title || '' });
+    const r = parseRecipeText(text, { fallbackTitle: ctx.title || '', headers: getSettings().headers });
     if (ctx.source && !r.source) r.source = ctx.source;
     if (ctx.photo) r.photo = ctx.photo;
     if (!r.title && !r.description && !r.ingredients.length && !r.steps.length) {

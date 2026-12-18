@@ -273,8 +273,8 @@ export function htmlToText(doc) {
 // ---------- Vrije tekst (plakken, OCR, documenten) ----------
 
 const SECTION_PATTERNS = [
-  ['ingredients', /^(ingredi[eë]nten|ingredients?|benodigdheden|wat heb je nodig|wat je nodig hebt|nodig|boodschappen(lijst)?|zutaten)\b/i],
-  ['steps', /^(bereiding(swijze)?|werkwijze|instructies?|instructions?|directions?|method|preparation|zo maak je het|aan de slag|bereiden|recept|zubereitung)\b/i],
+  ['ingredients', /^(ingredi[eë]nten(lijst)?|ingredients?|benodigdheden|benodigd|wat heb je nodig|wat je nodig hebt|dit heb je nodig|je hebt nodig|nodig|boodschappen(lijst(je)?)?|zutaten)\b/i],
+  ['steps', /^((voor)?bereiding(swijze|sinstructies)?|kookinstructies|werkwijze|instructies?|instructions?|directions?|method(e)?|aanpak|stappen(plan)?|preparation|zo maak je (het|'t)|zo maak je dit|hoe maak je (het|dit)|aan de slag|bereiden|recept|zubereitung)\b/i],
   ['variations', /^(tips?|variaties?|variatie|variations?|variant(en)?|serveertips?|tip van de kok)\b/i],
   ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?)\b/i],
 ];
@@ -282,7 +282,7 @@ const SECTION_PATTERNS = [
 // Kopwoorden die ook met OCR-foutjes ("lngrediënten", "Bereidlng") nog herkend worden.
 const FUZZY_HEADERS = [
   ['ingredients', ['ingredienten', 'ingredients', 'ingredient', 'benodigdheden', 'boodschappen', 'boodschappenlijst']],
-  ['steps', ['bereiding', 'bereidingswijze', 'werkwijze', 'instructies', 'instructions', 'directions', 'preparation']],
+  ['steps', ['bereiding', 'bereidingswijze', 'voorbereidingswijze', 'werkwijze', 'instructies', 'kookinstructies', 'instructions', 'directions', 'preparation', 'methode']],
   ['variations', ['variaties', 'serveertips']],
   ['notes', ['notities', 'opmerkingen']],
 ];
@@ -322,6 +322,18 @@ function fuzzySection(l) {
   return null;
 }
 
+// Eigen kopnamen uit de instellingen: { ingredients: [...], steps: [...] }.
+let customHeaders = [];
+function plain(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function setCustomHeaders(h) {
+  customHeaders = [];
+  for (const name of ['ingredients', 'steps', 'variations', 'notes']) {
+    for (const w of (h && h[name]) || []) { const p = plain(w); if (p) customHeaders.push([name, p]); }
+  }
+}
+
 function sectionOf(line) {
   // Opsommingstekens, hekjes en losse OCR-tekens voor het kopwoord negeren ("e Ingrediënten", "# Bereiding").
   const l = line.replace(/^[#*\s]+/, '').replace(/[*_]+/g, '').replace(/^(?:[-•·▪●○◦«»°+>|=~]|[eo](?=\s))\s*/, '').replace(/[\s:;.,|_-]+$/, '').trim();
@@ -331,6 +343,13 @@ function sectionOf(line) {
     if (re.test(l)) {
       // "Ingrediënten voor 4 personen:" is een kop; "Ingrediënten mengen en..." niet.
       const rest = l.replace(re, '').replace(/^[\s:.-]+/, '');
+      if (okRest(rest)) return { name, rest };
+    }
+  }
+  const pl = plain(l);
+  for (const [name, p] of customHeaders) {
+    if (pl === p || pl.startsWith(p + ' ')) {
+      const rest = pl.slice(p.length).trim();
       if (okRest(rest)) return { name, rest };
     }
   }
@@ -345,8 +364,12 @@ const UNIT_ONLY_RE = new RegExp(`^\\s*(?:${UNIT_WORDS})\\b`, 'i');
 const BULLET_RE = /^\s*(?:[-•*·▪●○◦«»°+>✓✔■□]|[eo](?=\s+\S))\s*(?=\S)/;
 const NUMBERED_RE = /^\s*(?:stap|step)?\s*(\d{1,2})\s*[.):]\s+\S/i;
 
+// Gebiedende wijs waarmee bereidingsstappen meestal beginnen.
+const STEP_VERB_RE = /^(?:\d{1,2}\s*[.)]\s*)?(snijd|snij|verhit|bak|kook|voeg|meng|roer|doe|giet|schenk|laat|breng|schil|rasp|hak|pel|verwarm|zet|leg|strooi|bestrooi|besprenkel|serveer|klop|kneed|rol|vul|schep|haal|spoel|was|dep|fruit|stoof|smelt|blancheer|pureer|mix|zeef|week|marineer|verdeel|garneer|proef|bedek|dek|draai|keer|prik|rooster|grill|gril|frituur|wok|maak|neem|plaats|pers|kruid|wrijf|vet|bekleed|snipper|plet|prak|stamp|bind|schuif|controleer|bewaar|zeef|halveer|ontdooi|wikkel|spatel|smeer|giet|gaar|trek|kluts|spuit|steek|bestrijk|ris|droog|wassen|snijden|koken|bakken|mengen|toevoegen|verwarmen|heat|add|mix|stir|cook|bake|chop|slice|place|put|serve|combine|preheat|whisk|pour|bring|let|season|remove|transfer|cut|fry|boil|simmer|drain|spread|sprinkle)\b/i;
+
 function looksLikeIngredient(line) {
   if (line.length > 90) return false;
+  if (STEP_VERB_RE.test(line) && !QTY_START_RE.test(line)) return false;
   if (NUMBERED_RE.test(line) && line.length > 60) return false;
   if (BULLET_RE.test(line)) return true;
   if (QTY_START_RE.test(line) && !/[.!?]\s+\S/.test(line)) return true;
@@ -355,7 +378,7 @@ function looksLikeIngredient(line) {
 }
 
 function looksLikeStep(line) {
-  return line.length > 50 || /[.!]$/.test(line) || NUMBERED_RE.test(line);
+  return line.length > 50 || /[.!]$/.test(line) || NUMBERED_RE.test(line) || STEP_VERB_RE.test(line);
 }
 
 // Regels samenvoegen die door OCR of opmaak middenin een zin zijn afgebroken.
@@ -409,6 +432,14 @@ function extractMeta(lines, r) {
       r.servingsUnit = /stuks/.test(m[2]) ? 'stuks' : 'personen';
       used = true;
     }
+    // Losse regel met alleen een tijd ("30 min", "1 uur 15 min") is de bereidingstijd.
+    if (!used && !r.prepTime && l.length < 25 && /^[^a-z0-9]*\d+([.,]\d+)?\s*(min(uten|uut|\.)?|m|uur|u|hr|hours?)\b(\s*(en\s*)?\d+\s*(min(uten)?|m)\b)?[^a-z0-9]*$/.test(l)) {
+      r.prepTime = parseDutchDuration(l) || null; used = !!r.prepTime;
+    }
+    if (!used && !r.difficulty && (m = l.match(/^(moeilijkheid(sgraad)?|niveau|difficulty)\s*:?\s*(makkelijk|eenvoudig|simpel|gemiddeld|normaal|moeilijk|uitdagend|easy|medium|hard)\b/))) {
+      r.difficulty = /makkelijk|eenvoudig|simpel|easy/.test(m[3]) ? 'Makkelijk' : /moeilijk|uitdagend|hard/.test(m[3]) ? 'Uitdagend' : 'Gemiddeld';
+      used = true;
+    }
     if (l.length < 80) {
       if (!r.prepTime && /(bereidingstijd|voorbereiding(stijd)?|prep(aration)? time|actieve tijd|kooktijd|bereiden|tijd)\s*:?\s*\d/.test(l) && !/(oven|wacht|rijs|marineer|stoof|total)/.test(l)) {
         r.prepTime = parseDutchDuration(l.split(/:\s*/).slice(1).join(' ') || l) || null; used = true;
@@ -434,7 +465,8 @@ function extractMeta(lines, r) {
 }
 
 // Zet ruwe tekst (geplakt, uit een foto of document) om naar een recept.
-export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
+export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {}) {
+  setCustomHeaders(headers);
   const r = { title: '', description: '', ingredients: [], steps: [], variations: '', notes: '', servings: null, servingsUnit: 'personen', prepTime: null, waitTime: null, category: '', cuisine: '', tags: [], source: '', ovenTemp: '' };
   let lines = String(text || '')
     .replace(/\r/g, '')
@@ -496,7 +528,7 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
     for (const l of pre) {
       if (looksLikeIngredient(l) && phase !== 'steps') { phase = 'ing'; sections.ingredients.push(l); continue; }
       if (phase === 'ing' && /:\s*$/.test(l) && l.length < 40) { sections.ingredients.push(l); continue; }
-      if (phase === 'desc' && !NUMBERED_RE.test(l) && desc.join(' ').length < 400 && !sections.ingredients.length) { desc.push(l); continue; }
+      if (phase === 'desc' && !NUMBERED_RE.test(l) && !STEP_VERB_RE.test(l) && desc.join(' ').length < 400 && !sections.ingredients.length) { desc.push(l); continue; }
       phase = 'steps';
       sections.steps.push(l);
     }
@@ -508,7 +540,7 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
     let inSteps = false;
     for (const l of sections.ingredients) {
       if (!l) continue;
-      if (!inSteps && (looksLikeIngredient(l) || (l.length < 45 && !/[.!]$/.test(l)))) ing.push(l);
+      if (!inSteps && (looksLikeIngredient(l) || (l.length < 45 && !/[.!]$/.test(l) && !STEP_VERB_RE.test(l)))) ing.push(l);
       else { inSteps = true; sections.steps.push(l); }
     }
     sections.ingredients = ing;

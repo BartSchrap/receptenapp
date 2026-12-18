@@ -604,6 +604,11 @@ async function renderSettings() {
         <label class="full">Model<select id="ai-model">${AI_MODELS.map(([v, l]) => `<option value="${v}" ${(importSettings.model || AI_MODELS[0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <p class="actions"><button class="btn primary" id="save-import">Opslaan</button> <button class="btn" id="test-key">Sleutel testen</button> <span id="key-status" class="muted"></span></p>
         <p class="muted">Een sleutel maak je op <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Stel daar ook een maandlimiet in.</p>
+        <h3>Eigen namen voor kopjes</h3>
+        <p class="muted">De app herkent al veel kopjes, zoals Ingrediënten, Benodigdheden, Wat heb je nodig, Bereiding, Bereidingswijze, Voorbereidingswijze, Werkwijze, Instructies en Methode. Gebruiken jouw recepten andere namen, vul ze hier in, gescheiden door komma's.</p>
+        <label class="full">Kopjes voor ingrediënten<input id="hdr-ing" placeholder="bijvoorbeeld: Dit gebruik je, Spullen" value="${esc(((importSettings.headers || {}).ingredients || []).join(', '))}"></label>
+        <label class="full">Kopjes voor de bereiding<input id="hdr-steps" placeholder="bijvoorbeeld: Zo doe je het, Aan de slag" value="${esc(((importSettings.headers || {}).steps || []).join(', '))}"></label>
+        <p class="actions"><button class="btn" id="save-headers" type="button">Kopjes opslaan</button></p>
         <details>
           <summary>Geavanceerd: eigen doorgeefdienst voor links</summary>
           <p class="muted">Websites ophalen gaat via gratis openbare doorgeefdiensten. Werkt dat niet goed, dan kun je hier je eigen dienst invullen (bijvoorbeeld een gratis Cloudflare Worker). Gebruik {url} op de plek van de link.</p>
@@ -671,7 +676,15 @@ async function renderSettings() {
     apiKey: app.querySelector('#api-key').value.trim(),
     model: app.querySelector('#ai-model').value,
     proxy: app.querySelector('#proxy').value.trim(),
+    headers: {
+      ingredients: app.querySelector('#hdr-ing').value.split(',').map(x => x.trim()).filter(Boolean),
+      steps: app.querySelector('#hdr-steps').value.split(',').map(x => x.trim()).filter(Boolean),
+    },
   });
+  app.querySelector('#save-headers').onclick = () => {
+    saveSettings(readImportSettings());
+    toast('Kopjes opgeslagen');
+  };
   app.querySelector('#save-import').onclick = () => {
     saveSettings(readImportSettings());
     toast('Importinstellingen opgeslagen');
