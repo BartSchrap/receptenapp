@@ -295,7 +295,7 @@ function sectionOf(line) {
 const UNIT_WORDS = 'g|gr|gram|kg|kilo|mg|ml|cl|dl|l|liter|el|tl|eetlepels?|theelepels?|eetl|theel|kopjes?|kop|cups?|tbsp|tsp|tablespoons?|teaspoons?|oz|lb|snufje|snuf|scheutje|scheut|takje|takjes|teentjes?|tenen|teen|stuks?|st|blik|blikje|blikken|pakje|pakken|pak|zakje|zak|bosje|bos|handvol|plakjes?|plakken|sneetjes?|bol|bollen|stengels?|blaadjes?|potje|pot|beker|bekertje|glas|mespunt|druppels?|knoflookteentjes?';
 const QTY_START_RE = new RegExp(`^\\s*(?:[-•*·▪●○]\\s*)?(?:\\d+(?:[.,/]\\d+)?|[½¼¾⅓⅔⅛]|een|één|twee|drie|vier|vijf|zes|half|halve|paar|enkele)\\s*(?:-|–|à|tot)?\\s*\\d*\\s*(?:${UNIT_WORDS})?\\b`, 'i');
 const UNIT_ONLY_RE = new RegExp(`^\\s*(?:${UNIT_WORDS})\\b`, 'i');
-const BULLET_RE = /^\s*[-•*·▪●○]\s+/;
+const BULLET_RE = /^\s*(?:[-•*·▪●○◦«»°+>✓✔■□]|[eo](?=\s+\S))\s*(?=\S)/;
 const NUMBERED_RE = /^\s*(?:stap|step)?\s*(\d{1,2})\s*[.):]\s+\S/i;
 
 function looksLikeIngredient(line) {
@@ -363,10 +363,10 @@ function extractMeta(lines, r) {
       used = true;
     }
     if (l.length < 80) {
-      if (!r.prepTime && /(bereidingstijd|voorbereiding(stijd)?|prep(aration)? time|actieve tijd|kooktijd|bereiden|tijd)\s*:?\s*\d/.test(l) && !/(oven|wacht|rijs|marineer|total)/.test(l)) {
+      if (!r.prepTime && /(bereidingstijd|voorbereiding(stijd)?|prep(aration)? time|actieve tijd|kooktijd|bereiden|tijd)\s*:?\s*\d/.test(l) && !/(oven|wacht|rijs|marineer|stoof|total)/.test(l)) {
         r.prepTime = parseDutchDuration(l.split(/:\s*/).slice(1).join(' ') || l) || null; used = true;
       }
-      if (!r.waitTime && /(oventijd|baktijd|wachttijd|rijstijd|marineertijd|cook(ing)? time|in de oven)\s*:?\s*\d/.test(l)) {
+      if (!r.waitTime && /(oventijd|baktijd|wachtt?ijd|rijstijd|marineertijd|stooftijd|cook(ing)? time|in de oven)\s*:?\s*\d/.test(l)) {
         r.waitTime = parseDutchDuration(l) || null; used = true;
       }
       if (!r._totalTime && /(totale tijd|totaal|total time|klaar in)\s*:?\s*\d/.test(l)) {
@@ -396,6 +396,14 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
   // Paginanummers en losse tekens van OCR weg.
   lines = lines.filter(l => !/^(\d{1,3}|[|_=~.\-•]+)$/.test(l));
 
+  // Label en waarde die op twee regels terecht zijn gekomen ("Gang" / ": Hoofdgerecht") weer samenvoegen.
+  const LABEL_RE = /^(gang|categorie|soort( gerecht)?|aantal personen|personen|porties|bereidingstijd|voorbereidingstijd|kooktijd|wachtt?ijd|oventijd|baktijd|stooftijd|totale tijd|keuken|bron)\s*:?$/i;
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (LABEL_RE.test(lines[i]) && lines[i + 1] && lines[i + 1].length < 40 && !sectionOf(lines[i + 1])) {
+      lines[i] = lines[i].replace(/\s*:?$/, '') + ': ' + lines[i + 1].replace(/^[:\s]+/, '');
+      lines.splice(i + 1, 1);
+    }
+  }
   // Meta (porties, tijden, oven) eruit halen, maar oventemperatuur ook in de stap laten staan.
   const ovenLines = lines.filter(l => /oven/i.test(l));
   lines = extractMeta(lines, r);
@@ -408,6 +416,13 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
   for (const line of lines) {
     if (!line) { sections[current].push(''); continue; }
     const sec = sectionOf(line);
+    // Een tweede ingrediëntenlijst na de bereiding hoort bij het volgende recept: daar stoppen.
+    if (sec && sec.name === 'ingredients' && sections.steps.filter(Boolean).length) {
+      // De titel van het volgende recept staat vlak boven die kop; die weghalen.
+      while (sections.steps.length && (!sections.steps[sections.steps.length - 1] || sections.steps[sections.steps.length - 1].length < 70 && !/[.!]$/.test(sections.steps[sections.steps.length - 1]))) sections.steps.pop();
+      r._more = true;
+      break;
+    }
     if (sec) {
       current = sec.name;
       sawHeader = true;
@@ -458,6 +473,8 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
 
   r.ingredients = joinWrapped(sections.ingredients.filter(Boolean), 'ingredients')
     .map(l => l.replace(BULLET_RE, '').trim())
+    // "Voor de saus" zonder hoeveelheid is een kopje.
+    .map(l => (/^(voor (de|het|een)|for the)\b/i.test(l) && l.length < 40 && !/\d/.test(l) && !/:$/.test(l) ? l + ':' : l))
     .filter(l => l && !/^(\d+\s*)?(personen|porties)$/i.test(l));
   // Ingrediënten in twee kolommen ("200 g bloem    100 g suiker") staan soms op één regel.
   r.ingredients = r.ingredients.flatMap(l => l.split(/\s{3,}|\t+/)).map(s => s.trim()).filter(Boolean);
@@ -473,6 +490,10 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
     else if (r.prepTime && !r.waitTime && r._totalTime > r.prepTime) r.waitTime = r._totalTime - r.prepTime;
   }
   delete r._totalTime;
+  if (r._more) {
+    r.notes = [r.notes, 'Let op: op de foto of in het document stond nog een recept. Importeer dat apart.'].filter(Boolean).join('\n');
+    delete r._more;
+  }
   return r;
 }
 

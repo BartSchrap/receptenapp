@@ -2,6 +2,7 @@
 // Zware onderdelen (tekstherkenning, PDF) worden pas geladen als je ze gebruikt.
 
 import { resizeImage } from './util.js';
+import { layoutText } from './ocrlayout.js';
 
 // ---------- Webpagina's ophalen ----------
 
@@ -122,17 +123,55 @@ function vendorUrl(path) {
 async function prepareForOcr(file) {
   const bmp = await createImageBitmap(file).catch(() => null);
   if (!bmp) return null;
-  const max = 2600;
+  const o = window.__ocrOpts || {};
+  const max = o.max || 3400;
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * scale);
   const h = Math.round(bmp.height * scale);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const ctx = c.getContext('2d');
-  ctx.filter = 'grayscale(1) contrast(1.25)';
+  ctx.filter = o.filter || 'grayscale(1) blur(1px) contrast(1.3)';
   ctx.drawImage(bmp, 0, 0, w, h);
+  ctx.filter = 'none';
   bmp.close && bmp.close();
+  if (o.flatten !== false) flattenLighting(c);
   return c;
+}
+
+// Egaliseert de belichting (schaduwen, een donkere hoek, een vignet van een schermfoto):
+// elke pixel wordt gedeeld door de gemiddelde helderheid van zijn omgeving.
+function flattenLighting(c) {
+  const w = c.width;
+  const h = c.height;
+  const sw = Math.max(8, Math.round(w / 24));
+  const sh = Math.max(8, Math.round(h / 24));
+  const small = document.createElement('canvas');
+  small.width = sw; small.height = sh;
+  const sctx = small.getContext('2d');
+  sctx.imageSmoothingQuality = 'high';
+  sctx.drawImage(c, 0, 0, sw, sh);
+  const bg = document.createElement('canvas');
+  bg.width = w; bg.height = h;
+  const bctx = bg.getContext('2d', { willReadFrequently: true });
+  bctx.imageSmoothingQuality = 'high';
+  bctx.drawImage(small, 0, 0, w, h);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, w, h);
+  const px = img.data;
+  const bpx = bctx.getImageData(0, 0, w, h).data;
+  // Donkere achtergrond (witte tekst op zwart): niet aanpassen.
+  let sum = 0;
+  for (let i = 0; i < bpx.length; i += 4 * 64) sum += bpx[i];
+  if (sum / (bpx.length / (4 * 64)) < 90) return;
+  for (let i = 0; i < px.length; i += 4) {
+    const b = Math.max(bpx[i], 30);
+    // Iets boven de achtergrond = wit; tekst wordt verhoudingsgewijs donker.
+    let v = (px[i] / b) * 255 * 1.08;
+    v = v > 255 ? 255 : v;
+    px[i] = px[i + 1] = px[i + 2] = v;
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 // Zoekt een verticale scheiding tussen twee pagina's (of kolommen) naast elkaar:
@@ -251,8 +290,10 @@ export async function ocrImages(files, onStatus = () => {}, { layout = 'auto' } 
         if (files.length > 1) bits.push(`foto ${i + 1} van ${files.length}`);
         if (parts.length > 1) bits.push(p === 0 ? 'linkerpagina' : 'rechterpagina');
         label = bits.length ? ` (${bits.join(', ')})` : '';
-        const { data } = await worker.recognize(parts[p]);
-        texts.push(cleanOcr(data.text));
+        const { data } = await worker.recognize(parts[p], {}, { text: true, blocks: true });
+        let text = '';
+        try { text = layoutText(data); } catch (e) { console.warn('Indeling lezen mislukt', e); }
+        texts.push(cleanOcr(text || data.text));
       }
     }
     return texts.filter(Boolean).join('\n\n');
