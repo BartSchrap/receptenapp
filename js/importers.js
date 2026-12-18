@@ -2,6 +2,7 @@
 // Zware onderdelen (tekstherkenning, PDF) worden pas geladen als je ze gebruikt.
 
 import { resizeImage } from './util.js';
+import { layoutText } from './ocrlayout.js';
 
 // ---------- Webpagina's ophalen ----------
 
@@ -121,45 +122,181 @@ function vendorUrl(path) {
 // Maakt een afbeelding geschikt voor tekstherkenning: niet te groot, grijs, met wat extra contrast.
 async function prepareForOcr(file) {
   const bmp = await createImageBitmap(file).catch(() => null);
-  if (!bmp) return file;
-  const max = 2400;
+  if (!bmp) return null;
+  const o = window.__ocrOpts || {};
+  const max = o.max || 3400;
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * scale);
   const h = Math.round(bmp.height * scale);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const ctx = c.getContext('2d');
-  ctx.filter = 'grayscale(1) contrast(1.25)';
+  ctx.filter = o.filter || 'grayscale(1) blur(1px) contrast(1.3)';
   ctx.drawImage(bmp, 0, 0, w, h);
+  ctx.filter = 'none';
   bmp.close && bmp.close();
+  if (o.flatten !== false) flattenLighting(c);
   return c;
 }
 
-export async function ocrImages(files, onStatus = () => {}) {
+// Egaliseert de belichting (schaduwen, een donkere hoek, een vignet van een schermfoto):
+// elke pixel wordt gedeeld door de gemiddelde helderheid van zijn omgeving.
+function flattenLighting(c) {
+  const w = c.width;
+  const h = c.height;
+  const sw = Math.max(8, Math.round(w / 24));
+  const sh = Math.max(8, Math.round(h / 24));
+  const small = document.createElement('canvas');
+  small.width = sw; small.height = sh;
+  const sctx = small.getContext('2d');
+  sctx.imageSmoothingQuality = 'high';
+  sctx.drawImage(c, 0, 0, sw, sh);
+  const bg = document.createElement('canvas');
+  bg.width = w; bg.height = h;
+  const bctx = bg.getContext('2d', { willReadFrequently: true });
+  bctx.imageSmoothingQuality = 'high';
+  bctx.drawImage(small, 0, 0, w, h);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, w, h);
+  const px = img.data;
+  const bpx = bctx.getImageData(0, 0, w, h).data;
+  // Donkere achtergrond (witte tekst op zwart): niet aanpassen.
+  let sum = 0;
+  for (let i = 0; i < bpx.length; i += 4 * 64) sum += bpx[i];
+  if (sum / (bpx.length / (4 * 64)) < 90) return;
+  for (let i = 0; i < px.length; i += 4) {
+    const b = Math.max(bpx[i], 30);
+    // Iets boven de achtergrond = wit; tekst wordt verhoudingsgewijs donker.
+    let v = (px[i] / b) * 255 * 1.08;
+    v = v > 255 ? 255 : v;
+    px[i] = px[i + 1] = px[i + 2] = v;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// Zoekt een verticale scheiding tussen twee pagina's (of kolommen) naast elkaar:
+// een doorlopende lijn of een lege strook in het midden, met aan beide kanten tekst.
+// Geeft de x-positie (in pixels) terug, of null.
+export function findSpreadSplit(canvas) {
+  const W = 600;
+  const scale = W / canvas.width;
+  const H = Math.max(1, Math.round(canvas.height * scale));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0, W, H);
+  const px = ctx.getImageData(0, 0, W, H).data;
+  const lum = new Uint8Array(W * H);
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < W * H; i++) {
+    const v = (px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11) | 0;
+    lum[i] = v;
+    hist[v]++;
+  }
+  // Achtergrond = meest voorkomende helderheid (werkt ook bij witte tekst op donker).
+  let bg = 0;
+  for (let v = 1; v < 256; v++) if (hist[v] > hist[bg]) bg = v;
+  const y0 = Math.round(H * 0.08);
+  const y1 = Math.round(H * 0.92);
+  const band = y1 - y0;
+  const ink = new Float32Array(W);
+  let total = 0;
+  for (let x = 0; x < W; x++) {
+    let n = 0;
+    for (let y = y0; y < y1; y++) if (Math.abs(lum[y * W + x] - bg) > 55) n++;
+    ink[x] = n / band;
+    total += n;
+  }
+  if (!total) return null;
+  const inkBetween = (a, b) => { let n = 0; for (let x = a; x < b; x++) n += ink[x]; return n * band; };
+  const balanced = x => {
+    const l = inkBetween(0, x) / total;
+    return l > 0.2 && l < 0.8;
+  };
+  const lo = Math.round(W * 0.3);
+  const hi = Math.round(W * 0.7);
+  // 1. Een verticale lijn (scheiding van een tweepagina-weergave of de rug van een boek).
+  let best = null;
+  for (let x = lo; x < hi; x++) {
+    if (ink[x] > 0.6) {
+      let e = x;
+      while (e < hi && ink[e] > 0.6) e++;
+      if (e - x <= W * 0.03) {
+        const mid = (x + e) / 2;
+        if (balanced(Math.round(mid)) && (!best || Math.abs(mid - W / 2) < Math.abs(best - W / 2))) best = mid;
+      }
+      x = e;
+    }
+  }
+  if (best !== null) return Math.round(best / scale);
+  // 2. Een lege strook (marge tussen twee pagina's of kolommen).
+  let gap = null;
+  for (let x = lo; x < hi; x++) {
+    if (ink[x] < 0.004) {
+      let e = x;
+      while (e < hi && ink[e] < 0.004) e++;
+      const width = e - x;
+      const mid = (x + e) / 2;
+      if (width >= W * 0.025 && balanced(Math.round(mid)) && (!gap || width > gap.width)) gap = { width, mid };
+      x = e;
+    }
+  }
+  return gap ? Math.round(gap.mid / scale) : null;
+}
+
+function cropCanvas(src, x, w) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, w); c.height = src.height;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, x, 0, w, src.height, 0, 0, w, src.height);
+  return c;
+}
+
+// Deelt een afbeelding op in de delen die apart gelezen moeten worden.
+// layout: 'auto' (zelf bepalen), 'single' (niet splitsen) of 'double' (altijd in twee delen).
+function splitForOcr(canvas, layout) {
+  if (layout === 'single') return [canvas];
+  let x = layout === 'double' ? null : findSpreadSplit(canvas);
+  if (x === null && layout === 'double') x = findSpreadSplit(canvas) ?? Math.round(canvas.width / 2);
+  if (x === null) return [canvas];
+  const margin = Math.round(canvas.width * 0.012); // de lijn zelf niet meelezen
+  return [cropCanvas(canvas, 0, x - margin), cropCanvas(canvas, x + margin, canvas.width - x - margin)];
+}
+
+export async function ocrImages(files, onStatus = () => {}, { layout = 'auto' } = {}) {
   if (!tesseractLoading) tesseractLoading = loadScript(vendorUrl('tesseract/tesseract.min.js'));
   onStatus('Tekstherkenning laden (eenmalig ongeveer 7 MB)…');
   await tesseractLoading;
-  let current = 0;
+  let label = '';
   const worker = await window.Tesseract.createWorker('nld', 1, {
     workerPath: vendorUrl('tesseract/worker.min.js'),
     corePath: vendorUrl('tesseract/core'),
     langPath: vendorUrl('tesseract/lang'),
     gzip: true,
     logger: m => {
-      if (m.status === 'recognizing text') onStatus(`Tekst herkennen${files.length > 1 ? ` (foto ${current + 1} van ${files.length})` : ''}: ${Math.round(m.progress * 100)}%`);
+      if (m.status === 'recognizing text') onStatus(`Tekst herkennen${label}: ${Math.round(m.progress * 100)}%`);
       else if (/load|initializ/i.test(m.status)) onStatus('Tekstherkenning starten…');
     },
   });
   try {
-    // Pagina's met kolommen en losse blokken: automatische indeling.
-    await worker.setParameters({ preserve_interword_spaces: '1' });
     const texts = [];
-    for (current = 0; current < files.length; current++) {
-      const img = await prepareForOcr(files[current]);
-      const { data } = await worker.recognize(img);
-      texts.push(cleanOcr(data.text));
+    for (let i = 0; i < files.length; i++) {
+      const canvas = await prepareForOcr(files[i]);
+      const parts = canvas ? splitForOcr(canvas, layout) : [files[i]];
+      for (let p = 0; p < parts.length; p++) {
+        const bits = [];
+        if (files.length > 1) bits.push(`foto ${i + 1} van ${files.length}`);
+        if (parts.length > 1) bits.push(p === 0 ? 'linkerpagina' : 'rechterpagina');
+        label = bits.length ? ` (${bits.join(', ')})` : '';
+        const { data } = await worker.recognize(parts[p], {}, { text: true, blocks: true });
+        let text = '';
+        try { text = layoutText(data); } catch (e) { console.warn('Indeling lezen mislukt', e); }
+        texts.push(cleanOcr(text || data.text));
+      }
     }
-    return texts.join('\n\n');
+    return texts.filter(Boolean).join('\n\n');
   } finally {
     worker.terminate();
   }
@@ -167,9 +304,16 @@ export async function ocrImages(files, onStatus = () => {}) {
 
 function cleanOcr(t) {
   return String(t || '')
-    .replace(/(?<=[a-zà-ÿ])\|(?=[a-zà-ÿ])/g, 'l')
     .replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl')
-    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .replace(/[‘’‚]/g, "'").replace(/[“”„]/g, '"')
+    // Losse strepen en tekens die van lijnen of randen komen weghalen.
+    .replace(/(^|[ \t])[|¦]+(?=[ \t]|$)/gm, '$1')
+    .replace(/(^|[ \t])['"#~_*=]{1,3}(?=[ \t]|$)/gm, '$1')
+    .replace(/(?<=[a-zà-ÿ])\|(?=[a-zà-ÿ])/g, 'l')
+    .split('\n')
+    .map(l => l.replace(/[ \t]{2,}/g, ' ').trim())
+    .filter(l => l === '' || /[\p{L}\p{N}]/u.test(l))
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -183,6 +327,7 @@ export function fileKind(file) {
   if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
   if (name.endsWith('.docx') || type.includes('wordprocessingml')) return 'docx';
   if (name.endsWith('.odt') || type.includes('opendocument.text')) return 'odt';
+  if (/\.pages(\.zip)?$/.test(name) || type.includes('iwork.pages') || type.includes('x-iwork-pages')) return 'pages';
   if (name.endsWith('.doc') || type === 'application/msword') return 'doc';
   if (name.endsWith('.rtf') || type.includes('rtf')) return 'rtf';
   if (/\.(html?|webarchive|mhtml?)$/.test(name) || type === 'text/html') return 'html';
@@ -291,6 +436,131 @@ async function odtToText(file) {
   return { text: lines.join('\n').trim(), image: null };
 }
 
+// ---------- Apple Pages ----------
+// Een .pages-bestand is een zip met Index/Document.iwa: Snappy-gecomprimeerde protobuf-berichten.
+// We pakken de tekst uit zonder het volledige formaat te kennen: tekstvelden van de tekstopslag
+// (veldnummer 3, type string) worden opgezocht. Lukt dat niet, dan gebruiken we de voorbeeldafbeelding
+// van de eerste pagina en herkennen we die tekst.
+
+function snappyDecompress(src) {
+  let pos = 0;
+  let len = 0;
+  let shift = 0;
+  for (;;) {
+    if (pos >= src.length || shift > 28) throw new Error('Ongeldige compressie');
+    const b = src[pos++];
+    len |= (b & 0x7f) << shift;
+    if (b < 0x80) break;
+    shift += 7;
+  }
+  const out = new Uint8Array(len);
+  let op = 0;
+  while (pos < src.length && op < len) {
+    const tag = src[pos++];
+    const type = tag & 3;
+    if (type === 0) {
+      let n = tag >> 2;
+      if (n >= 60) {
+        const bytes = n - 59;
+        n = 0;
+        for (let i = 0; i < bytes; i++) n |= src[pos++] << (8 * i);
+      }
+      n += 1;
+      out.set(src.subarray(pos, pos + n), op);
+      pos += n; op += n;
+      continue;
+    }
+    let n;
+    let off;
+    if (type === 1) { n = ((tag >> 2) & 7) + 4; off = ((tag >> 5) << 8) | src[pos++]; }
+    else if (type === 2) { n = (tag >> 2) + 1; off = src[pos] | (src[pos + 1] << 8); pos += 2; }
+    else { n = (tag >> 2) + 1; off = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0; pos += 4; }
+    if (!off || off > op) throw new Error('Ongeldige compressie');
+    for (let i = 0; i < n; i++, op++) out[op] = out[op - off];
+  }
+  return out.subarray(0, op);
+}
+
+function iwaDecompress(buf) {
+  const parts = [];
+  let pos = 0;
+  while (pos + 4 <= buf.length) {
+    const kind = buf[pos];
+    const n = buf[pos + 1] | (buf[pos + 2] << 8) | (buf[pos + 3] << 16);
+    const chunk = buf.subarray(pos + 4, pos + 4 + n);
+    pos += 4 + n;
+    if (kind !== 0 || !n) continue;
+    try { parts.push(snappyDecompress(chunk)); } catch (e) { /* kapot blok overslaan */ }
+  }
+  const total = parts.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+// Zoekt protobuf-velden "nummer 3, string" met leesbare tekst.
+function findTextFields(data) {
+  const dec = new TextDecoder('utf-8', { fatal: true });
+  const found = [];
+  for (let i = 0; i < data.length - 2; i++) {
+    if (data[i] !== 0x1a) continue;
+    let p = i + 1;
+    let len = 0;
+    let shift = 0;
+    let ok = false;
+    for (let k = 0; k < 5 && p < data.length; k++) {
+      const b = data[p++];
+      len |= (b & 0x7f) << shift;
+      shift += 7;
+      if (b < 0x80) { ok = true; break; }
+    }
+    if (!ok || len < 12 || p + len > data.length) continue;
+    let text;
+    try { text = dec.decode(data.subarray(p, p + len)); } catch (e) { continue; }
+    const letters = (text.match(/\p{L}/gu) || []).length;
+    const control = (text.match(/[\u0000-\u0008\u000e-\u001f\ufffc]/g) || []).length;
+    if (letters < len * 0.4 || control > text.length * 0.02) continue;
+    if ((text.match(/\s/g) || []).length < 2) continue;
+    found.push({ at: i, text });
+    i = p + len - 1;
+  }
+  return found;
+}
+
+async function pagesToText(file, onStatus) {
+  onStatus('Pages-document lezen…');
+  const zip = await readZip(file).catch(() => null);
+  if (!zip) throw new Error('Dit Pages-bestand kan niet worden geopend. Exporteer het in Pages als Word (.docx) of PDF (Deel > Exporteer) en probeer het opnieuw.');
+  // Oude Pages-versies (tot 2009): XML.
+  if (zip.names.includes('index.xml')) {
+    const xml = await zip.get('index.xml');
+    const text = xml.replace(/<sf:br\/>|<\/sf:p>|<sf:lnbr\/>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    return { text: text.replace(/\n{3,}/g, '\n\n').trim() };
+  }
+  const name = zip.names.find(n => /(^|\/)Index\/Document\.iwa$/.test(n));
+  let text = '';
+  if (name) {
+    const fields = findTextFields(iwaDecompress(await zip.get(name, false)));
+    if (fields.length) {
+      // De hoofdtekst is het langste tekstveld; losse tekstvakken (zoals een titel) komen erbij.
+      const longest = fields.reduce((a, b) => (b.text.length > a.text.length ? b : a));
+      const extra = fields.filter(f => f !== longest && !longest.text.includes(f.text.trim()) && f.text.trim().split(/\s+/).length >= 3);
+      text = [...extra.filter(f => f.at < longest.at), longest, ...extra.filter(f => f.at > longest.at)]
+        .map(f => f.text).join('\n')
+        .replace(/[\u2028\u2029\r]/g, '\n').replace(/\ufffc/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    }
+  }
+  if (text.replace(/\s/g, '').length > 30) return { text };
+  // Geen tekst gevonden: de voorbeeldafbeelding van de eerste pagina laten herkennen.
+  const preview = zip.names.find(n => /(^|\/)preview\.jpg$/i.test(n)) || zip.names.find(n => /QuickLook\/Thumbnail\.jpg$/i.test(n));
+  if (preview) {
+    const bytes = await zip.get(preview, false);
+    return { images: [new File([bytes], 'pages-voorbeeld.jpg', { type: 'image/jpeg' })] };
+  }
+  throw new Error('Er is geen tekst gevonden in dit Pages-bestand. Exporteer het in Pages als Word (.docx) of PDF en probeer het opnieuw.');
+}
+
 function rtfToText(rtf) {
   return rtf
     .replace(/\\par[d]?/g, '\n')
@@ -366,6 +636,7 @@ export async function readFile(file, onStatus = () => {}) {
   switch (kind) {
     case 'docx': onStatus('Word-document lezen…'); return docxToText(file);
     case 'odt': onStatus('Document lezen…'); return odtToText(file);
+    case 'pages': return pagesToText(file, onStatus);
     case 'rtf': return { text: rtfToText(await file.text()) };
     case 'html': return { html: await file.text() };
     case 'text': return { text: await file.text() };
@@ -376,7 +647,7 @@ export async function readFile(file, onStatus = () => {}) {
     default: {
       const t = await file.text().catch(() => '');
       if (t && !/[\u0000-\u0008]/.test(t.slice(0, 1000))) return { text: t };
-      throw new Error('Dit soort bestand wordt niet ondersteund. Probeer Word (.docx), PDF, tekst of een foto.');
+      throw new Error('Dit soort bestand wordt niet ondersteund. Probeer Word (.docx), OpenOffice (.odt), Pages, PDF, tekst of een foto.');
     }
   }
 }

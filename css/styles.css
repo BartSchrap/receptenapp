@@ -365,3 +365,7 @@ body.no-scroll { overflow: hidden; }
 .ie-hint { text-align: center; color: #bbb; font-size: .85rem; margin: 4px 12px 12px; }
 .thumb-edit { all: unset; display: block; width: 100%; height: 100%; cursor: pointer; position: relative; }
 .thumb-edit span { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px; background: rgba(0,0,0,.55); color: #fff; font-size: .8rem; text-align: center; }
+.layout-choice { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px 12px; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.layout-choice legend { font-size: .85rem; color: var(--muted); padding: 0 4px; }
+.layout-choice input[type=radio] { width: 20px; height: 20px; min-height: 0; margin: 0 8px 0 0; accent-color: var(--accent); }
+.layout-choice label { display: inline-flex; align-items: center; }

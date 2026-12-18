@@ -72,6 +72,12 @@ export function renderImport(app, header, initialTab) {
         </div>
         <div class="thumbs" id="thumbs"></div>
         <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>
+        <fieldset class="layout-choice" id="layout-wrap" hidden>
+          <legend>Indeling van de foto</legend>
+          <label class="check"><input type="radio" name="layout" value="auto" checked> Automatisch</label>
+          <label class="check"><input type="radio" name="layout" value="single"> Eén pagina</label>
+          <label class="check"><input type="radio" name="layout" value="double"> Twee pagina's naast elkaar</label>
+        </fieldset>
         <label class="check" id="use-photo-wrap" hidden><input type="checkbox" id="use-photo"> Eerste foto ook als receptfoto gebruiken</label>
         <p><button class="btn primary big" id="ocr-go" type="button" disabled>Recept herkennen</button></p>
       </section>
@@ -86,10 +92,10 @@ export function renderImport(app, header, initialTab) {
       </section>
 
       <section class="tab-panel" data-panel="bestand">
-        <p>Kies een Word-document (.docx), PDF, tekstbestand of opgeslagen webpagina. Je kunt een bestand ook hierheen slepen.</p>
+        <p>Kies een Word-document (.docx), OpenOffice-document (.odt), Pages-document, PDF, tekstbestand of opgeslagen webpagina. Je kunt een bestand ook hierheen slepen.</p>
         <label class="btn big">📄 Bestand kiezen<input type="file" id="file" hidden
-          accept=".docx,.odt,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/html,image/*"></label>
-        <p class="muted">Werkt met Word (.docx), OpenOffice (.odt), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
+          accept=".docx,.odt,.pages,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/vnd.apple.pages,application/x-iwork-pages-sffpages,text/plain,text/html,image/*"></label>
+        <p class="muted">Werkt met Word (.docx), OpenOffice en LibreOffice (.odt), Apple Pages (.pages), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
       </section>
 
       <div class="ai-row">
@@ -232,6 +238,7 @@ export function renderImport(app, header, initialTab) {
     $('#thumbs-hint').hidden = !photos.length;
     $('#ocr-go').disabled = !photos.length;
     $('#use-photo-wrap').hidden = !photos.length;
+    $('#layout-wrap').hidden = !photos.length || useAi();
   }
   thumbs.onclick = async e => {
     const i = e.target.closest('[data-rm]')?.dataset.rm;
@@ -267,7 +274,8 @@ export function renderImport(app, header, initialTab) {
       for (const f of files.slice(0, 8)) images.push(await imageToBase64(f));
       return finishWithAi({ images }, ctx);
     }
-    const text = await ocrImages(files, setStatus);
+    const layout = app.querySelector('input[name=layout]:checked')?.value || 'auto';
+    const text = await ocrImages(files, setStatus, { layout });
     if (!text.trim()) throw new Error('Er is geen tekst gevonden op de foto. Probeer een scherpere foto, recht van boven en met goed licht.');
     showReview(text, ctx);
   }
