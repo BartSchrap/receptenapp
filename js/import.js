@@ -72,6 +72,12 @@ export function renderImport(app, header, initialTab) {
         </div>
         <div class="thumbs" id="thumbs"></div>
         <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>
+        <fieldset class="layout-choice" id="layout-wrap" hidden>
+          <legend>Indeling van de foto</legend>
+          <label class="check"><input type="radio" name="layout" value="auto" checked> Automatisch</label>
+          <label class="check"><input type="radio" name="layout" value="single"> Eén pagina</label>
+          <label class="check"><input type="radio" name="layout" value="double"> Twee pagina's naast elkaar</label>
+        </fieldset>
         <label class="check" id="use-photo-wrap" hidden><input type="checkbox" id="use-photo"> Eerste foto ook als receptfoto gebruiken</label>
         <p><button class="btn primary big" id="ocr-go" type="button" disabled>Recept herkennen</button></p>
       </section>
@@ -232,6 +238,7 @@ export function renderImport(app, header, initialTab) {
     $('#thumbs-hint').hidden = !photos.length;
     $('#ocr-go').disabled = !photos.length;
     $('#use-photo-wrap').hidden = !photos.length;
+    $('#layout-wrap').hidden = !photos.length || useAi();
   }
   thumbs.onclick = async e => {
     const i = e.target.closest('[data-rm]')?.dataset.rm;
@@ -267,7 +274,8 @@ export function renderImport(app, header, initialTab) {
       for (const f of files.slice(0, 8)) images.push(await imageToBase64(f));
       return finishWithAi({ images }, ctx);
     }
-    const text = await ocrImages(files, setStatus);
+    const layout = app.querySelector('input[name=layout]:checked')?.value || 'auto';
+    const text = await ocrImages(files, setStatus, { layout });
     if (!text.trim()) throw new Error('Er is geen tekst gevonden op de foto. Probeer een scherpere foto, recht van boven en met goed licht.');
     showReview(text, ctx);
   }

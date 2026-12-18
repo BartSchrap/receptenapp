@@ -121,8 +121,8 @@ function vendorUrl(path) {
 // Maakt een afbeelding geschikt voor tekstherkenning: niet te groot, grijs, met wat extra contrast.
 async function prepareForOcr(file) {
   const bmp = await createImageBitmap(file).catch(() => null);
-  if (!bmp) return file;
-  const max = 2400;
+  if (!bmp) return null;
+  const max = 2600;
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * scale);
   const h = Math.round(bmp.height * scale);
@@ -135,31 +135,127 @@ async function prepareForOcr(file) {
   return c;
 }
 
-export async function ocrImages(files, onStatus = () => {}) {
+// Zoekt een verticale scheiding tussen twee pagina's (of kolommen) naast elkaar:
+// een doorlopende lijn of een lege strook in het midden, met aan beide kanten tekst.
+// Geeft de x-positie (in pixels) terug, of null.
+export function findSpreadSplit(canvas) {
+  const W = 600;
+  const scale = W / canvas.width;
+  const H = Math.max(1, Math.round(canvas.height * scale));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0, W, H);
+  const px = ctx.getImageData(0, 0, W, H).data;
+  const lum = new Uint8Array(W * H);
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < W * H; i++) {
+    const v = (px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11) | 0;
+    lum[i] = v;
+    hist[v]++;
+  }
+  // Achtergrond = meest voorkomende helderheid (werkt ook bij witte tekst op donker).
+  let bg = 0;
+  for (let v = 1; v < 256; v++) if (hist[v] > hist[bg]) bg = v;
+  const y0 = Math.round(H * 0.08);
+  const y1 = Math.round(H * 0.92);
+  const band = y1 - y0;
+  const ink = new Float32Array(W);
+  let total = 0;
+  for (let x = 0; x < W; x++) {
+    let n = 0;
+    for (let y = y0; y < y1; y++) if (Math.abs(lum[y * W + x] - bg) > 55) n++;
+    ink[x] = n / band;
+    total += n;
+  }
+  if (!total) return null;
+  const inkBetween = (a, b) => { let n = 0; for (let x = a; x < b; x++) n += ink[x]; return n * band; };
+  const balanced = x => {
+    const l = inkBetween(0, x) / total;
+    return l > 0.2 && l < 0.8;
+  };
+  const lo = Math.round(W * 0.3);
+  const hi = Math.round(W * 0.7);
+  // 1. Een verticale lijn (scheiding van een tweepagina-weergave of de rug van een boek).
+  let best = null;
+  for (let x = lo; x < hi; x++) {
+    if (ink[x] > 0.6) {
+      let e = x;
+      while (e < hi && ink[e] > 0.6) e++;
+      if (e - x <= W * 0.03) {
+        const mid = (x + e) / 2;
+        if (balanced(Math.round(mid)) && (!best || Math.abs(mid - W / 2) < Math.abs(best - W / 2))) best = mid;
+      }
+      x = e;
+    }
+  }
+  if (best !== null) return Math.round(best / scale);
+  // 2. Een lege strook (marge tussen twee pagina's of kolommen).
+  let gap = null;
+  for (let x = lo; x < hi; x++) {
+    if (ink[x] < 0.004) {
+      let e = x;
+      while (e < hi && ink[e] < 0.004) e++;
+      const width = e - x;
+      const mid = (x + e) / 2;
+      if (width >= W * 0.025 && balanced(Math.round(mid)) && (!gap || width > gap.width)) gap = { width, mid };
+      x = e;
+    }
+  }
+  return gap ? Math.round(gap.mid / scale) : null;
+}
+
+function cropCanvas(src, x, w) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, w); c.height = src.height;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, x, 0, w, src.height, 0, 0, w, src.height);
+  return c;
+}
+
+// Deelt een afbeelding op in de delen die apart gelezen moeten worden.
+// layout: 'auto' (zelf bepalen), 'single' (niet splitsen) of 'double' (altijd in twee delen).
+function splitForOcr(canvas, layout) {
+  if (layout === 'single') return [canvas];
+  let x = layout === 'double' ? null : findSpreadSplit(canvas);
+  if (x === null && layout === 'double') x = findSpreadSplit(canvas) ?? Math.round(canvas.width / 2);
+  if (x === null) return [canvas];
+  const margin = Math.round(canvas.width * 0.012); // de lijn zelf niet meelezen
+  return [cropCanvas(canvas, 0, x - margin), cropCanvas(canvas, x + margin, canvas.width - x - margin)];
+}
+
+export async function ocrImages(files, onStatus = () => {}, { layout = 'auto' } = {}) {
   if (!tesseractLoading) tesseractLoading = loadScript(vendorUrl('tesseract/tesseract.min.js'));
   onStatus('Tekstherkenning laden (eenmalig ongeveer 7 MB)…');
   await tesseractLoading;
-  let current = 0;
+  let label = '';
   const worker = await window.Tesseract.createWorker('nld', 1, {
     workerPath: vendorUrl('tesseract/worker.min.js'),
     corePath: vendorUrl('tesseract/core'),
     langPath: vendorUrl('tesseract/lang'),
     gzip: true,
     logger: m => {
-      if (m.status === 'recognizing text') onStatus(`Tekst herkennen${files.length > 1 ? ` (foto ${current + 1} van ${files.length})` : ''}: ${Math.round(m.progress * 100)}%`);
+      if (m.status === 'recognizing text') onStatus(`Tekst herkennen${label}: ${Math.round(m.progress * 100)}%`);
       else if (/load|initializ/i.test(m.status)) onStatus('Tekstherkenning starten…');
     },
   });
   try {
-    // Pagina's met kolommen en losse blokken: automatische indeling.
-    await worker.setParameters({ preserve_interword_spaces: '1' });
     const texts = [];
-    for (current = 0; current < files.length; current++) {
-      const img = await prepareForOcr(files[current]);
-      const { data } = await worker.recognize(img);
-      texts.push(cleanOcr(data.text));
+    for (let i = 0; i < files.length; i++) {
+      const canvas = await prepareForOcr(files[i]);
+      const parts = canvas ? splitForOcr(canvas, layout) : [files[i]];
+      for (let p = 0; p < parts.length; p++) {
+        const bits = [];
+        if (files.length > 1) bits.push(`foto ${i + 1} van ${files.length}`);
+        if (parts.length > 1) bits.push(p === 0 ? 'linkerpagina' : 'rechterpagina');
+        label = bits.length ? ` (${bits.join(', ')})` : '';
+        const { data } = await worker.recognize(parts[p]);
+        texts.push(cleanOcr(data.text));
+      }
     }
-    return texts.join('\n\n');
+    return texts.filter(Boolean).join('\n\n');
   } finally {
     worker.terminate();
   }
@@ -167,9 +263,16 @@ export async function ocrImages(files, onStatus = () => {}) {
 
 function cleanOcr(t) {
   return String(t || '')
-    .replace(/(?<=[a-zà-ÿ])\|(?=[a-zà-ÿ])/g, 'l')
     .replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl')
-    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .replace(/[‘’‚]/g, "'").replace(/[“”„]/g, '"')
+    // Losse strepen en tekens die van lijnen of randen komen weghalen.
+    .replace(/(^|[ \t])[|¦]+(?=[ \t]|$)/gm, '$1')
+    .replace(/(^|[ \t])['"#~_*=]{1,3}(?=[ \t]|$)/gm, '$1')
+    .replace(/(?<=[a-zà-ÿ])\|(?=[a-zà-ÿ])/g, 'l')
+    .split('\n')
+    .map(l => l.replace(/[ \t]{2,}/g, ' ').trim())
+    .filter(l => l === '' || /[\p{L}\p{N}]/u.test(l))
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
