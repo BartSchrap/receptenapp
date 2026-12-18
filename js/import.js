@@ -5,6 +5,7 @@ import { esc, resizeImage } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported } from './parse.js';
 import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64 } from './importers.js';
 import { aiAvailable, aiExtract } from './ai.js';
+import { editImage } from './imageedit.js';
 
 const DRAFT_KEY = 'importDraft';
 
@@ -70,6 +71,7 @@ export function renderImport(app, header, initialTab) {
           <label class="btn big">🖼 Kies foto's of screenshots<input type="file" accept="image/*" multiple id="pick" hidden></label>
         </div>
         <div class="thumbs" id="thumbs"></div>
+        <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>
         <label class="check" id="use-photo-wrap" hidden><input type="checkbox" id="use-photo"> Eerste foto ook als receptfoto gebruiken</label>
         <p><button class="btn primary big" id="ocr-go" type="button" disabled>Recept herkennen</button></p>
       </section>
@@ -226,13 +228,19 @@ export function renderImport(app, header, initialTab) {
   // ---------- Foto's ----------
   const thumbs = $('#thumbs');
   function drawThumbs() {
-    thumbs.innerHTML = photos.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Foto ${i + 1}"><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
+    thumbs.innerHTML = photos.map((f, i) => `<figure><button type="button" class="thumb-edit" data-edit="${i}" aria-label="Foto ${i + 1} bijsnijden of draaien"><img src="${URL.createObjectURL(f)}" alt=""><span>✎ Bewerk</span></button><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
+    $('#thumbs-hint').hidden = !photos.length;
     $('#ocr-go').disabled = !photos.length;
     $('#use-photo-wrap').hidden = !photos.length;
   }
-  thumbs.onclick = e => {
-    const i = e.target.dataset.rm;
-    if (i !== undefined) { photos.splice(Number(i), 1); drawThumbs(); }
+  thumbs.onclick = async e => {
+    const i = e.target.closest('[data-rm]')?.dataset.rm;
+    if (i !== undefined) { photos.splice(Number(i), 1); drawThumbs(); return; }
+    const j = e.target.closest('[data-edit]')?.dataset.edit;
+    if (j !== undefined) {
+      const edited = await editImage(photos[Number(j)]);
+      if (edited) { photos[Number(j)] = edited; drawThumbs(); }
+    }
   };
   function addPhotos(files) {
     const imgs = [...files].filter(f => fileKind(f) === 'image');
@@ -241,7 +249,14 @@ export function renderImport(app, header, initialTab) {
     showTab('foto');
     drawThumbs();
   }
-  $('#camera').onchange = e => { addPhotos(e.target.files); e.target.value = ''; };
+  // Na het maken van een foto direct de bewerker openen om bij te snijden of te draaien.
+  $('#camera').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const edited = await editImage(f);
+    addPhotos([edited || f]);
+  };
   $('#pick').onchange = e => { addPhotos(e.target.files); e.target.value = ''; };
 
   async function importImages(files, ctx = {}) {

@@ -12,6 +12,7 @@ Eigen receptenverzameling als web-app (PWA). Werkt op iPad, iPhone en computer, 
   - **Foto of scan**: tekstherkenning in de browser met Tesseract (Nederlands), ook meerdere pagina's.
   - **Tekst plakken** en **bestanden**: Word (.docx), OpenOffice (.odt), PDF (ook gescand), .txt, .rtf, .md en .html.
   - Optioneel **Claude** met een eigen API-sleutel (Instellingen) voor betere herkenning van kookboekfoto's en rommelige tekst.
+  - Foto's bijsnijden, een kwartslag draaien en rechtzetten (ook bij de receptfoto, nieuw in 0.3).
   - Alles komt eerst als concept in het receptformulier, zodat je het kunt controleren voor je opslaat.
 
 ## Techniek
