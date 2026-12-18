@@ -1,0 +1,496 @@
+// Omzetten van tekst, webpagina's en gestructureerde data naar een recept.
+// Alles in dit bestand werkt zonder internet en zonder externe diensten.
+
+// Engelse of afwijkende categorieën omzetten naar de categorieën van de app.
+const CATEGORY_MAP = [
+  [/ontbijt|breakfast|brunch/, 'Ontbijt'],
+  [/lunch/, 'Lunch'],
+  [/voorgerecht|starter|appetizer|entree|amuse/, 'Voorgerecht'],
+  [/soep|soup/, 'Soep'],
+  [/salade|salad/, 'Salade'],
+  [/hoofdgerecht|main|dinner|diner|avondeten/, 'Hoofdgerecht'],
+  [/bijgerecht|side/, 'Bijgerecht'],
+  [/nagerecht|dessert|toetje/, 'Nagerecht'],
+  [/gebak|taart|cake|baking|koek|cookie|pie/, 'Gebak'],
+  [/brood|bread/, 'Brood'],
+  [/snack|borrel|hapje/, 'Snack'],
+  [/saus|sauce|dip|dressing/, 'Saus'],
+  [/drank|drink|cocktail|smoothie/, 'Drank'],
+];
+// ---------- Hulpjes ----------
+
+function decodeEntities(s) {
+  if (!s || !/[&<]/.test(s)) return s || '';
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${s}`, 'text/html');
+  // Regeleinden behouden bij <br> en blokken.
+  doc.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+  doc.querySelectorAll('p,li,div').forEach(b => b.append('\n'));
+  return doc.body.textContent || '';
+}
+
+function clean(s) {
+  return decodeEntities(String(s ?? '')).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+}
+
+function oneLine(s) {
+  return clean(s).replace(/\n+/g, ' ').trim();
+}
+
+// ISO 8601-duur (PT1H30M, P0DT0H45M) naar minuten.
+export function isoToMinutes(s) {
+  if (!s) return null;
+  if (typeof s === 'number') return s;
+  const m = String(s).match(/P(?:(\d+)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+)S)?)?/i);
+  if (!m || !m[0] || m[0] === 'P') {
+    const plain = parseDutchDuration(String(s));
+    return plain || null;
+  }
+  const min = (Number(m[1]) || 0) * 1440 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0) + Math.round((Number(m[4]) || 0) / 60);
+  return min || null;
+}
+
+// "1 uur en 15 minuten", "45 min", "1,5 uur", "1u30" naar minuten.
+export function parseDutchDuration(s) {
+  s = String(s || '').toLowerCase();
+  let total = 0;
+  let found = false;
+  const hm = s.match(/(\d+)\s*u(?:ur)?\s*(\d{1,2})\b(?!\s*(?:min|m\b))/);
+  if (hm) return Number(hm[1]) * 60 + Number(hm[2]);
+  const re = /(\d+(?:[.,]\d+)?)\s*(dagen|dag|uur|uren|u\b|hours?|hrs?|h\b|minuten|minuut|min\.?|mins?|m\b)/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const n = Number(m[1].replace(',', '.'));
+    const u = m[2];
+    found = true;
+    if (u.startsWith('dag')) total += n * 1440;
+    else if (/^(uur|uren|u|h)/.test(u)) total += n * 60;
+    else total += n;
+  }
+  return found ? Math.round(total) : 0;
+}
+
+function firstNumber(s) {
+  const m = String(s ?? '').match(/(\d+(?:[.,]\d+)?)/);
+  return m ? Number(m[1].replace(',', '.')) : null;
+}
+
+function yieldToServings(y) {
+  if (Array.isArray(y)) {
+    // Vaak ["4", "4 personen"]: neem de meest beschrijvende.
+    const withText = y.find(v => /[a-z]/i.test(String(v)));
+    y = withText ?? y[0];
+  }
+  if (y == null || y === '') return { servings: null, servingsUnit: '' };
+  const s = oneLine(y);
+  const n = firstNumber(s);
+  let unit = s.replace(/^[^\d]*\d+(?:[.,]\d+)?(?:\s*(?:-|–|à|tot)\s*\d+)?\s*/, '').trim().toLowerCase();
+  if (!unit || /^(servings?|porties?|portions?|people|persons?|pers\.?|personen|serves)$/.test(unit)) unit = 'personen';
+  if (/^(stuks?|pieces?)$/.test(unit)) unit = 'stuks';
+  return { servings: n ? Math.round(n) : null, servingsUnit: unit.slice(0, 30) };
+}
+
+function mapCategory(c) {
+  if (Array.isArray(c)) c = c[0];
+  c = oneLine(c);
+  if (!c) return '';
+  const key = c.toLowerCase();
+  for (const [re, nl] of CATEGORY_MAP) if (re.test(key)) return nl;
+  return c.charAt(0).toUpperCase() + c.slice(1);
+}
+
+function imageUrl(img) {
+  if (!img) return '';
+  if (typeof img === 'string') return img;
+  if (Array.isArray(img)) {
+    // Kies de grootste als er afmetingen bij staan, anders de eerste.
+    const objs = img.map(i => (typeof i === 'string' ? { url: i } : i)).filter(i => i && (i.url || i.contentUrl));
+    if (!objs.length) return '';
+    objs.sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0));
+    return objs.length ? (objs[0].url || objs[0].contentUrl) : '';
+  }
+  return img.url || img.contentUrl || (img['@id'] && /^https?:[^#]+$/.test(img['@id']) ? img['@id'] : '');
+}
+
+function instructionsToSteps(ins) {
+  const out = [];
+  const walk = (node, depth = 0) => {
+    if (!node) return;
+    if (typeof node === 'string') {
+      // Soms is alles één lange string met regeleinden of nummers.
+      splitStepText(clean(node)).forEach(s => out.push(s));
+      return;
+    }
+    if (Array.isArray(node)) { node.forEach(n => walk(n, depth)); return; }
+    const type = [].concat(node['@type'] || []).join(' ');
+    if (/HowToSection/i.test(type) || (node.itemListElement && !node.text)) {
+      const name = oneLine(node.name);
+      if (name) out.push(name.replace(/:?\s*$/, ':'));
+      walk(node.itemListElement, depth + 1);
+      return;
+    }
+    const text = clean(node.text || node.description || node.name || '');
+    if (text) splitStepText(text).forEach(s => out.push(s));
+  };
+  walk(ins);
+  return out.filter(Boolean);
+}
+
+function splitStepText(text) {
+  const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+  if (lines.length > 1) return lines.map(stripStepNumber);
+  // "1. Doe dit. 2. Doe dat." in één regel
+  const parts = text.split(/\s(?=(?:stap\s*)?\d{1,2}[.)]\s+[A-ZÀ-Ý])/i);
+  return parts.map(stripStepNumber).filter(Boolean);
+}
+
+const STEP_NUM_RE = /^\s*(?:stap|step)?\s*\d{1,2}\s*[.):-]\s*/i;
+function stripStepNumber(s) { return s.replace(STEP_NUM_RE, '').trim(); }
+
+function keywordsToTags(k, exclude = []) {
+  if (!k) return [];
+  const list = Array.isArray(k) ? k : String(k).split(/[,;]/);
+  const ex = new Set(exclude.map(x => String(x).toLowerCase()));
+  const tags = [];
+  for (const t of list) {
+    const v = oneLine(t).toLowerCase();
+    if (v && v.length <= 30 && !ex.has(v) && !tags.includes(v)) tags.push(v);
+    if (tags.length >= 8) break;
+  }
+  return tags;
+}
+
+// ---------- Schema.org Recipe (JSON-LD) ----------
+
+function findRecipeNodes(data, out = []) {
+  if (!data || typeof data !== 'object') return out;
+  if (Array.isArray(data)) { data.forEach(d => findRecipeNodes(d, out)); return out; }
+  const type = [].concat(data['@type'] || []);
+  if (type.some(t => /(^|\/)Recipe$/i.test(String(t)))) out.push(data);
+  if (data['@graph']) findRecipeNodes(data['@graph'], out);
+  if (data.mainEntity) findRecipeNodes(data.mainEntity, out);
+  if (data.itemListElement && !type.some(t => /Recipe/i.test(t))) findRecipeNodes(data.itemListElement, out);
+  if (data.item) findRecipeNodes(data.item, out);
+  return out;
+}
+
+export function recipeFromSchema(node, pageUrl = '') {
+  const { servings, servingsUnit } = yieldToServings(node.recipeYield ?? node.yield);
+  const prep = isoToMinutes(node.prepTime);
+  const cook = isoToMinutes(node.cookTime);
+  const total = isoToMinutes(node.totalTime);
+  let prepTime = prep;
+  let waitTime = cook;
+  if (!prep && !cook && total) prepTime = total;
+  else if (total && prep && !cook && total > prep) waitTime = total - prep;
+  const category = mapCategory(node.recipeCategory);
+  const cuisine = oneLine([].concat(node.recipeCuisine || [])[0] || '');
+  const img = imageUrl(node.image);
+  const steps = instructionsToSteps(node.recipeInstructions);
+  const oven = { ovenTemp: '' };
+  extractMeta(steps.filter(st => /oven|°|graden/i.test(st)), oven);
+  return {
+    title: oneLine(node.name || node.headline),
+    description: oneLine(node.description).slice(0, 600),
+    ingredients: [].concat(node.recipeIngredient || node.ingredients || []).map(oneLine).filter(Boolean),
+    steps,
+    ovenTemp: oven.ovenTemp || '',
+    servings,
+    servingsUnit: servingsUnit || 'personen',
+    prepTime: prepTime || null,
+    waitTime: waitTime || null,
+    category,
+    cuisine,
+    tags: keywordsToTags(node.keywords, [category, cuisine]),
+    source: pageUrl || (typeof node.url === 'string' ? node.url : ''),
+    _imageUrl: img ? absoluteUrl(img, pageUrl) : '',
+  };
+}
+
+function absoluteUrl(u, base) {
+  try { return new URL(u, base || undefined).href; } catch (e) { return u; }
+}
+
+// Zoekt een recept in de HTML van een webpagina.
+// Geeft { recipe, text } terug: recipe als er gestructureerde data is, anders alleen de leesbare tekst.
+export function parseHtml(html, pageUrl = '') {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const nodes = [];
+  doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+    try {
+      // Sommige sites zetten ongeldige tekens of meerdere objecten in één blok.
+      const raw = s.textContent.trim().replace(/[\u0000-\u001f]+/g, ' ');
+      findRecipeNodes(JSON.parse(raw), nodes);
+    } catch (e) { /* ongeldige JSON overslaan */ }
+  });
+  if (nodes.length) {
+    // Kies het recept met de meeste ingrediënten (sommige pagina's tonen ook gerelateerde recepten).
+    nodes.sort((a, b) => [].concat(b.recipeIngredient || []).length - [].concat(a.recipeIngredient || []).length);
+    const recipe = recipeFromSchema(nodes[0], pageUrl);
+    if (recipe.title && (recipe.ingredients.length || recipe.steps.length)) return { recipe, text: '' };
+  }
+  const micro = parseMicrodata(doc, pageUrl);
+  if (micro) return { recipe: micro, text: '' };
+  const ogImage = doc.querySelector('meta[property="og:image"]')?.content || '';
+  return { recipe: null, text: htmlToText(doc), imageUrl: ogImage ? absoluteUrl(ogImage, pageUrl) : '', title: oneLine(doc.querySelector('meta[property="og:title"]')?.content || doc.title) };
+}
+
+function parseMicrodata(doc, pageUrl) {
+  const scope = doc.querySelector('[itemtype*="schema.org/Recipe" i]');
+  if (!scope) return null;
+  const prop = name => [...scope.querySelectorAll(`[itemprop="${name}"]`)];
+  const val = el => el.getAttribute('content') || el.getAttribute('datetime') || el.getAttribute('src') || el.textContent;
+  const node = {
+    name: prop('name')[0] && val(prop('name')[0]),
+    description: prop('description')[0] && val(prop('description')[0]),
+    recipeIngredient: [...prop('recipeIngredient'), ...prop('ingredients')].map(val),
+    recipeInstructions: prop('recipeInstructions').map(el => {
+      const steps = el.querySelectorAll('li');
+      return steps.length ? [...steps].map(li => li.textContent) : val(el);
+    }).flat(),
+    recipeYield: prop('recipeYield')[0] && val(prop('recipeYield')[0]),
+    prepTime: prop('prepTime')[0] && val(prop('prepTime')[0]),
+    cookTime: prop('cookTime')[0] && val(prop('cookTime')[0]),
+    totalTime: prop('totalTime')[0] && val(prop('totalTime')[0]),
+    recipeCategory: prop('recipeCategory')[0] && val(prop('recipeCategory')[0]),
+    recipeCuisine: prop('recipeCuisine')[0] && val(prop('recipeCuisine')[0]),
+    image: prop('image')[0] && val(prop('image')[0]),
+  };
+  const r = recipeFromSchema(node, pageUrl);
+  return r.title && r.ingredients.length ? r : null;
+}
+
+// Leesbare tekst uit een HTML-document, met regeleinden bij blokken.
+export function htmlToText(doc) {
+  const body = (doc.querySelector('article') || doc.querySelector('main') || doc.body);
+  if (!body) return '';
+  const clone = body.cloneNode(true);
+  clone.querySelectorAll('script,style,noscript,nav,footer,header,aside,form,iframe,svg,button').forEach(e => e.remove());
+  clone.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+  clone.querySelectorAll('p,li,div,h1,h2,h3,h4,h5,h6,tr,section,article,dt,dd').forEach(b => { b.prepend('\n'); b.append('\n'); });
+  return clone.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// ---------- Vrije tekst (plakken, OCR, documenten) ----------
+
+const SECTION_PATTERNS = [
+  ['ingredients', /^(ingredi[eë]nten|ingredients?|benodigdheden|wat heb je nodig|wat je nodig hebt|nodig|boodschappen(lijst)?|zutaten)\b/i],
+  ['steps', /^(bereiding(swijze)?|werkwijze|instructies?|instructions?|directions?|method|preparation|zo maak je het|aan de slag|bereiden|recept|zubereitung)\b/i],
+  ['variations', /^(tips?|variaties?|variatie|variations?|variant(en)?|serveertips?|tip van de kok)\b/i],
+  ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?)\b/i],
+];
+
+function sectionOf(line) {
+  const l = line.replace(/^[#*\s]+/, '').replace(/[*_]+/g, '').trim();
+  if (l.length > 45) return null;
+  for (const [name, re] of SECTION_PATTERNS) {
+    if (re.test(l)) {
+      // "Ingrediënten voor 4 personen:" is een kop; "Ingrediënten mengen en..." niet.
+      const rest = l.replace(re, '').replace(/^[\s:.-]+/, '');
+      if (!rest || /^(voor|for|\(|:)/i.test(rest) || rest.length < 25) return { name, rest };
+    }
+  }
+  return null;
+}
+
+const UNIT_WORDS = 'g|gr|gram|kg|kilo|mg|ml|cl|dl|l|liter|el|tl|eetlepels?|theelepels?|eetl|theel|kopjes?|kop|cups?|tbsp|tsp|tablespoons?|teaspoons?|oz|lb|snufje|snuf|scheutje|scheut|takje|takjes|teentjes?|tenen|teen|stuks?|st|blik|blikje|blikken|pakje|pakken|pak|zakje|zak|bosje|bos|handvol|plakjes?|plakken|sneetjes?|bol|bollen|stengels?|blaadjes?|potje|pot|beker|bekertje|glas|mespunt|druppels?|knoflookteentjes?';
+const QTY_START_RE = new RegExp(`^\\s*(?:[-•*·▪●○]\\s*)?(?:\\d+(?:[.,/]\\d+)?|[½¼¾⅓⅔⅛]|een|één|twee|drie|vier|vijf|zes|half|halve|paar|enkele)\\s*(?:-|–|à|tot)?\\s*\\d*\\s*(?:${UNIT_WORDS})?\\b`, 'i');
+const UNIT_ONLY_RE = new RegExp(`^\\s*(?:${UNIT_WORDS})\\b`, 'i');
+const BULLET_RE = /^\s*[-•*·▪●○]\s+/;
+const NUMBERED_RE = /^\s*(?:stap|step)?\s*(\d{1,2})\s*[.):]\s+\S/i;
+
+function looksLikeIngredient(line) {
+  if (line.length > 90) return false;
+  if (NUMBERED_RE.test(line) && line.length > 60) return false;
+  if (BULLET_RE.test(line)) return true;
+  if (QTY_START_RE.test(line) && !/[.!?]\s+\S/.test(line)) return true;
+  if (/\b(naar smaak|snuf(je)?|peper en zout|zout en peper|om te bakken|voor erbij)\b/i.test(line) && line.length < 50) return true;
+  return false;
+}
+
+function looksLikeStep(line) {
+  return line.length > 50 || /[.!]$/.test(line) || NUMBERED_RE.test(line);
+}
+
+// Regels samenvoegen die door OCR of opmaak middenin een zin zijn afgebroken.
+function joinWrapped(lines, kind) {
+  const out = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const prev = out[out.length - 1];
+    if (prev !== undefined) {
+      const isNewItem = NUMBERED_RE.test(line) || BULLET_RE.test(line) || /:\s*$/.test(prev);
+      if (kind === 'steps' && !isNewItem && !/[.!?:)]$/.test(prev) && /^[a-zà-ÿ(,0-9]/.test(line)) {
+        out[out.length - 1] = (prev.endsWith('-') ? prev.slice(0, -1) : prev + ' ') + line;
+        continue;
+      }
+      if (kind === 'ingredients' && !isNewItem && /^[a-zà-ÿ(,]/.test(line) && !QTY_START_RE.test(line) && prev.length < 60 && /[,(]$|\b(en|of|met|in)$/.test(prev)) {
+        out[out.length - 1] = prev + ' ' + line;
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// Splits stappen op als er genummerde stappen in een doorlopende tekst staan.
+function splitNumberedSteps(lines) {
+  const joined = lines.join('\n');
+  if (!/(^|\n)\s*(?:stap\s*)?1\s*[.):]/i.test(joined)) return lines;
+  const out = [];
+  for (const l of lines) {
+    if (NUMBERED_RE.test(l) || /:\s*$/.test(l) || !out.length) out.push(l);
+    else out[out.length - 1] += ' ' + l;
+  }
+  return out;
+}
+
+function extractMeta(lines, r) {
+  const rest = [];
+  for (const line of lines) {
+    const l = line.toLowerCase();
+    let used = false;
+    let m;
+    if (!r.servings && (m = l.match(/(?:^|\b)(?:voor|serves|porties?|aantal personen|personen|yield|makes|opbrengst)\s*:?\s*(\d+)(?:\s*(?:-|–|à|tot)\s*\d+)?\s*([a-z]+)?/)) && l.length < 60) {
+      r.servings = Number(m[1]);
+      const unit = (m[2] || '').replace(/^(pers|persons?|people|servings?|porties?)$/, 'personen');
+      r.servingsUnit = unit && !/^(min|minuten|uur)$/.test(unit) ? unit : 'personen';
+      used = l.length < 40;
+    } else if (!r.servings && (m = l.match(/^(\d+)\s*(personen|porties|pers\.?|stuks|servings)\b/)) && l.length < 40) {
+      r.servings = Number(m[1]);
+      r.servingsUnit = /stuks/.test(m[2]) ? 'stuks' : 'personen';
+      used = true;
+    }
+    if (l.length < 80) {
+      if (!r.prepTime && /(bereidingstijd|voorbereiding(stijd)?|prep(aration)? time|actieve tijd|kooktijd|bereiden|tijd)\s*:?\s*\d/.test(l) && !/(oven|wacht|rijs|marineer|total)/.test(l)) {
+        r.prepTime = parseDutchDuration(l.split(/:\s*/).slice(1).join(' ') || l) || null; used = true;
+      }
+      if (!r.waitTime && /(oventijd|baktijd|wachttijd|rijstijd|marineertijd|cook(ing)? time|in de oven)\s*:?\s*\d/.test(l)) {
+        r.waitTime = parseDutchDuration(l) || null; used = true;
+      }
+      if (!r._totalTime && /(totale tijd|totaal|total time|klaar in)\s*:?\s*\d/.test(l)) {
+        r._totalTime = parseDutchDuration(l) || null; used = true;
+      }
+      if (!r.ovenTemp && (m = line.match(/(\d{2,3})\s*(?:°|graden|º)\s*c?(?:elsius)?(\s*hete\s*lucht|\s*heteluchtoven|\s*boven-?\s*en\s*onderwarmte)?/i)) && /oven|verwarm|°|graden/i.test(l)) {
+        r.ovenTemp = `${m[1]} °C${m[2] ? ' ' + m[2].trim().replace(/\s+/g, ' ') : ''}`;
+        if (l.length < 30) used = true;
+      }
+      if (!r.category && (m = l.match(/^(categorie|gang|soort gerecht|category|course)\s*:\s*(.+)$/))) { r.category = mapCategory(m[2]); used = true; }
+      if (!r.cuisine && (m = l.match(/^(keuken|cuisine)\s*:\s*(.+)$/))) { r.cuisine = line.split(/:\s*/)[1].trim(); used = true; }
+      if ((m = l.match(/^(bron|source|uit)\s*:\s*(.+)$/))) { r.source = line.split(/:\s*/).slice(1).join(':').trim(); used = true; }
+      if ((m = l.match(/^(tags?|trefwoorden|keywords)\s*:\s*(.+)$/))) { r.tags = keywordsToTags(m[2]); used = true; }
+    }
+    if (!used) rest.push(line);
+  }
+  return rest;
+}
+
+// Zet ruwe tekst (geplakt, uit een foto of document) om naar een recept.
+export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
+  const r = { title: '', description: '', ingredients: [], steps: [], variations: '', notes: '', servings: null, servingsUnit: 'personen', prepTime: null, waitTime: null, category: '', cuisine: '', tags: [], source: '', ovenTemp: '' };
+  let lines = String(text || '')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map(l => l.replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/^#+\s*/, '').replace(/\*\*/g, '').trim());
+  // Paginanummers en losse tekens van OCR weg.
+  lines = lines.filter(l => !/^(\d{1,3}|[|_=~.\-•]+)$/.test(l));
+
+  // Meta (porties, tijden, oven) eruit halen, maar oventemperatuur ook in de stap laten staan.
+  const ovenLines = lines.filter(l => /oven/i.test(l));
+  lines = extractMeta(lines, r);
+  if (!r.ovenTemp) extractMeta(ovenLines, r);
+
+  // Indelen in secties.
+  const sections = { pre: [], ingredients: [], steps: [], variations: [], notes: [] };
+  let current = 'pre';
+  let sawHeader = false;
+  for (const line of lines) {
+    if (!line) { sections[current].push(''); continue; }
+    const sec = sectionOf(line);
+    if (sec) {
+      current = sec.name;
+      sawHeader = true;
+      if (sec.rest && current === 'ingredients') {
+        const n = firstNumber(sec.rest);
+        if (n && !r.servings) r.servings = n;
+      }
+      continue;
+    }
+    // Subkopjes binnen ingrediënten of stappen ("Voor de saus:") behouden.
+    sections[current].push(line);
+  }
+
+  let pre = sections.pre.filter(Boolean);
+  // Titel: eerste korte regel die geen ingrediënt is.
+  const titleIdx = pre.findIndex(l => l.length >= 3 && l.length <= 90 && !looksLikeIngredient(l) && !/^(https?:|www\.)/i.test(l));
+  if (titleIdx >= 0) { r.title = pre[titleIdx].replace(/[.:]$/, ''); pre = pre.slice(titleIdx + 1); }
+  else r.title = fallbackTitle;
+
+  if (!sawHeader || (!sections.ingredients.filter(Boolean).length && !sections.steps.filter(Boolean).length)) {
+    // Geen kopjes gevonden: per regel raden.
+    const desc = [];
+    let phase = 'desc';
+    for (const l of pre) {
+      if (looksLikeIngredient(l) && phase !== 'steps') { phase = 'ing'; sections.ingredients.push(l); continue; }
+      if (phase === 'ing' && /:\s*$/.test(l) && l.length < 40) { sections.ingredients.push(l); continue; }
+      if (phase === 'desc' && !NUMBERED_RE.test(l) && desc.join(' ').length < 400 && !sections.ingredients.length) { desc.push(l); continue; }
+      phase = 'steps';
+      sections.steps.push(l);
+    }
+    pre = desc;
+    // Als de "beschrijving" eigenlijk de stappen zijn (geen ingrediënten herkend).
+  } else if (sections.ingredients.length && !sections.steps.filter(Boolean).length) {
+    // Alleen een ingrediëntenkop: alles na de ingrediënten wat geen ingrediënt is, zijn stappen.
+    const ing = [];
+    let inSteps = false;
+    for (const l of sections.ingredients) {
+      if (!l) continue;
+      if (!inSteps && (looksLikeIngredient(l) || (l.length < 45 && !/[.!]$/.test(l)))) ing.push(l);
+      else { inSteps = true; sections.steps.push(l); }
+    }
+    sections.ingredients = ing;
+  }
+
+  r.description = pre.filter(l => !/^(https?:|www\.)/i.test(l)).join(' ').slice(0, 600);
+  const urlLine = lines.find(l => /^https?:\/\/\S+$/i.test(l));
+  if (urlLine && !r.source) r.source = urlLine;
+
+  r.ingredients = joinWrapped(sections.ingredients.filter(Boolean), 'ingredients')
+    .map(l => l.replace(BULLET_RE, '').trim())
+    .filter(l => l && !/^(\d+\s*)?(personen|porties)$/i.test(l));
+  // Ingrediënten in twee kolommen ("200 g bloem    100 g suiker") staan soms op één regel.
+  r.ingredients = r.ingredients.flatMap(l => l.split(/\s{3,}|\t+/)).map(s => s.trim()).filter(Boolean);
+
+  r.steps = splitNumberedSteps(joinWrapped(sections.steps.filter(Boolean), 'steps'))
+    .map(l => l.replace(BULLET_RE, '').replace(STEP_NUM_RE, '').trim())
+    .filter(Boolean);
+  r.variations = joinWrapped(sections.variations.filter(Boolean), 'steps').join('\n');
+  r.notes = joinWrapped(sections.notes.filter(Boolean), 'steps').join('\n');
+
+  if (r._totalTime) {
+    if (!r.prepTime && !r.waitTime) r.prepTime = r._totalTime;
+    else if (r.prepTime && !r.waitTime && r._totalTime > r.prepTime) r.waitTime = r._totalTime - r.prepTime;
+  }
+  delete r._totalTime;
+  return r;
+}
+
+// Maakt een geïmporteerd recept compleet zodat het formulier het kan tonen.
+export function normalizeImported(r) {
+  const out = {
+    title: '', photo: '', description: '', category: '', cuisine: '', tags: [], servings: null, servingsUnit: 'personen',
+    prepTime: null, waitTime: null, difficulty: '', ovenTemp: '', diet: [], ingredients: [], steps: [], equipment: [],
+    variations: '', notes: '', source: '', ...r,
+  };
+  out.title = oneLine(out.title).slice(0, 150);
+  out.ingredients = (out.ingredients || []).map(s => String(s).trim()).filter(Boolean);
+  out.steps = (out.steps || []).map(s => String(s).trim()).filter(Boolean);
+  out.tags = [...new Set((out.tags || []).map(t => String(t).trim().toLowerCase()).filter(Boolean))];
+  for (const k of ['servings', 'prepTime', 'waitTime']) {
+    const n = Number(out[k]);
+    out[k] = n > 0 ? Math.round(n) : null;
+  }
+  if (!out.servingsUnit) out.servingsUnit = 'personen';
+  return out;
+}

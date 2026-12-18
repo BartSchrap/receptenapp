@@ -6,6 +6,9 @@ import {
 import { renderCookMode, leaveCookMode } from './cook.js';
 import { renderIngredientList, stepItems } from './render.js';
 import { SAMPLE_RECIPES } from './sample.js';
+import { renderImport, takeImportDraft } from './import.js';
+import { getSettings, saveSettings } from './importers.js';
+import { AI_MODELS, aiTestKey } from './ai.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
   'Nagerecht', 'Gebak', 'Brood', 'Snack', 'Saus', 'Drank'];
@@ -31,14 +34,17 @@ function invalidate() { recipesCache = null; }
 // ---------- Router ----------
 
 async function route() {
-  const hash = location.hash.replace(/^#/, '') || '/';
+  const full = location.hash.replace(/^#/, '') || '/';
+  const [hash, query = ''] = full.split('?');
+  const params = new URLSearchParams(query);
   const [, view, id] = hash.split('/');
   if (view !== 'koken') leaveCookMode();
   window.scrollTo(0, 0);
   try {
     if (!view) return renderList();
     if (view === 'recept' && id) return renderDetail(id);
-    if (view === 'nieuw') return renderEdit(null);
+    if (view === 'nieuw') return renderEdit(null, params.has('import') ? takeImportDraft() : null);
+    if (view === 'importeren') return renderImport(app, header, id);
     if (view === 'bewerk' && id) return renderEdit(id);
     if (view === 'koken' && id) return renderCook(id);
     if (view === 'instellingen') return renderSettings();
@@ -184,6 +190,7 @@ async function renderList() {
   app.innerHTML = `
     ${header('Mijn recepten', { actions: `
       <a class="icon-btn" href="#/instellingen" aria-label="Instellingen en back-up">⚙︎</a>
+      <a class="btn" href="#/importeren">Importeren</a>
       <a class="btn primary" href="#/nieuw">+ Nieuw recept</a>` })}
     <div class="page">
       <div class="search">
@@ -218,7 +225,7 @@ async function renderList() {
         <div class="empty">
           <p class="big">Nog geen recepten.</p>
           <p>Voeg je eerste recept toe, of laad een paar voorbeeldrecepten om de app uit te proberen.</p>
-          <p><a class="btn primary" href="#/nieuw">+ Nieuw recept</a> <button class="btn" id="load-samples">Voorbeeldrecepten laden</button></p>
+          <p><a class="btn primary" href="#/nieuw">+ Nieuw recept</a> <a class="btn" href="#/importeren">Recept importeren</a> <button class="btn" id="load-samples">Voorbeeldrecepten laden</button></p>
         </div>`;
       results.querySelector('#load-samples').onclick = async () => {
         await db.importRecipes(SAMPLE_RECIPES.map(r => ({ ...r, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })));
@@ -375,21 +382,23 @@ async function renderDetail(id) {
 
 const STEP_NUM_RE = /^\s*(?:stap\s*)?\d+\s*[.):-]\s*/i;
 
-async function renderEdit(id) {
+async function renderEdit(id, draft = null) {
   const existing = id ? await db.getRecipe(id) : null;
   if (id && !existing) { toast('Recept niet gevonden'); location.hash = '#/'; return; }
-  const r = existing || { servings: 4, servingsUnit: 'personen', diet: [], tags: [] };
+  const r = existing || draft || { servings: 4, servingsUnit: 'personen', diet: [], tags: [] };
   const all = await loadRecipes();
   let photo = r.photo || '';
-  let dirty = false;
+  let dirty = !!draft;
 
   const cats = [...new Set([...CATEGORIES, ...uniqueValues(all, 'category')])];
   const cuis = [...new Set([...CUISINES, ...uniqueValues(all, 'cuisine')])];
 
   app.innerHTML = `
-    ${header(existing ? 'Recept wijzigen' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : '#/',
+    ${header(existing ? 'Recept wijzigen' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : draft ? '#/importeren' : '#/',
       actions: '<button class="btn primary" form="edit" type="submit">Opslaan</button>' })}
     <form class="page form" id="edit" autocomplete="off">
+      ${draft ? `<div class="full import-banner">Geïmporteerd recept. Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
+      ${!existing && !draft ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het</a>.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
 
       <div class="full photo-field">
@@ -559,6 +568,7 @@ async function renderSettings() {
   try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; } catch (e) { /* */ }
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const lastBackup = localStorage.getItem('lastBackup');
+  const importSettings = getSettings();
 
   app.innerHTML = `
     ${header('Instellingen en back-up', { back: '#/' })}
@@ -571,6 +581,19 @@ async function renderSettings() {
         <h3>Back-up terugzetten</h3>
         <p>Recepten uit een back-upbestand worden toegevoegd. Recepten die al bestaan worden overschreven door de versie uit het bestand.</p>
         <p><label class="btn">Back-upbestand kiezen<input type="file" accept="application/json,.json" id="import" hidden></label></p>
+      </section>
+      <section>
+        <h2>Importeren</h2>
+        <p>Recepten importeren werkt gratis: de app leest webpagina's en herkent tekst op foto's zelf. Voor foto's van kookboeken en rommelige tekst kun je optioneel Claude laten helpen, met je eigen API-sleutel van Anthropic. Je betaalt dan per recept een paar cent aan Anthropic; de sleutel blijft alleen op dit apparaat.</p>
+        <label class="full">Claude API-sleutel<input id="api-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(importSettings.apiKey || '')}"></label>
+        <label class="full">Model<select id="ai-model">${AI_MODELS.map(([v, l]) => `<option value="${v}" ${(importSettings.model || AI_MODELS[0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <p class="actions"><button class="btn primary" id="save-import">Opslaan</button> <button class="btn" id="test-key">Sleutel testen</button> <span id="key-status" class="muted"></span></p>
+        <p class="muted">Een sleutel maak je op <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Stel daar ook een maandlimiet in.</p>
+        <details>
+          <summary>Geavanceerd: eigen doorgeefdienst voor links</summary>
+          <p class="muted">Websites ophalen gaat via gratis openbare doorgeefdiensten. Werkt dat niet goed, dan kun je hier je eigen dienst invullen (bijvoorbeeld een gratis Cloudflare Worker). Gebruik {url} op de plek van de link.</p>
+          <label class="full">Adres<input id="proxy" placeholder="https://mijn-worker.workers.dev/?url={url}" value="${esc(importSettings.proxy || '')}"></label>
+        </details>
       </section>
       <section>
         <h2>App op je iPad zetten</h2>
@@ -628,6 +651,30 @@ async function renderSettings() {
     }
   };
 
+  const readImportSettings = () => ({
+    ...getSettings(),
+    apiKey: app.querySelector('#api-key').value.trim(),
+    model: app.querySelector('#ai-model').value,
+    proxy: app.querySelector('#proxy').value.trim(),
+  });
+  app.querySelector('#save-import').onclick = () => {
+    saveSettings(readImportSettings());
+    toast('Importinstellingen opgeslagen');
+  };
+  app.querySelector('#test-key').onclick = async () => {
+    const st = readImportSettings();
+    const out = app.querySelector('#key-status');
+    if (!st.apiKey) { out.textContent = 'Vul eerst een sleutel in.'; return; }
+    out.textContent = 'Testen…';
+    try {
+      await aiTestKey(st.apiKey, st.model);
+      saveSettings(st);
+      out.textContent = '✓ De sleutel werkt en is opgeslagen.';
+    } catch (e) {
+      out.textContent = 'Werkt niet: ' + e.message;
+    }
+  };
+
   app.querySelector('#wipe').onclick = async () => {
     if (!all.length) return;
     if (!confirm(`Weet je het zeker? Alle ${all.length} recepten worden verwijderd. Maak eerst een back-up.`)) return;
@@ -644,6 +691,16 @@ async function renderSettings() {
 export { findDurations, formatClock };
 
 db.requestPersistentStorage();
+
+// Gedeeld vanuit een andere app (Android/computer): ?url=…&text=…
+(() => {
+  const sp = new URLSearchParams(location.search);
+  if (!sp.has('url') && !sp.has('text') && !sp.has('title')) return;
+  const text = [sp.get('title'), sp.get('text')].filter(Boolean).join('\n');
+  const url = sp.get('url') || (text.match(/https?:\/\/\S+/) || [])[0] || '';
+  sessionStorage.setItem('shareIn', JSON.stringify({ url, text: url ? '' : text }));
+  history.replaceState(null, '', location.pathname + '#/importeren');
+})();
 route();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

@@ -1,0 +1,2 @@
+tesseract.js 7.0.0, tesseract.js-core 7.0.0 (lstm), nld traineddata 4.0.0_best_int (Apache-2.0)
+pdfjs-dist 4.10.38 (Apache-2.0)

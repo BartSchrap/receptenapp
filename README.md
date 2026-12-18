@@ -2,13 +2,20 @@
 
 Eigen receptenverzameling als web-app (PWA). Werkt op iPad, iPhone en computer, ook offline.
 
-## Wat zit erin (versie 0.1)
+## Wat zit erin (versie 0.2)
 - Recepten toevoegen, wijzigen en verwijderen, met foto, ingrediënten (met kopjes), genummerde stappen, porties, actieve en wachttijd, categorie, keuken, tags, moeilijkheid, oventemperatuur, dieet/allergenen, benodigdheden, variaties, notities, bron, beoordeling en favoriet.
 - Zoeken op naam, ingrediënt, tags, categorie en tekst, plus filters op categorie, keuken, totale tijd, dieet, moeilijkheid, favorieten en tags.
 - Kookmodus: scherm blijft aan, grote letters (instelbaar), overzicht of stap voor stap (vegen of pijltjestoetsen), ingrediënten afvinken, porties omrekenen, timers die automatisch uit de stappen worden herkend plus eigen timers met geluid.
 - Back-up downloaden en terugzetten (JSON).
+- Recepten importeren (nieuw in 0.2):
+  - **Link**: leest het recept van receptensites (schema.org/JSON-LD). Ophalen gaat via gratis doorgeefdiensten (r.jina.ai, allorigins, codetabs) omdat browsers andere sites niet direct mogen uitlezen; een eigen dienst kan in Instellingen. Sommige sites (zoals Albert Heijn) blokkeren dit; dan tekst plakken of screenshots gebruiken.
+  - **Foto of scan**: tekstherkenning in de browser met Tesseract (Nederlands), ook meerdere pagina's.
+  - **Tekst plakken** en **bestanden**: Word (.docx), OpenOffice (.odt), PDF (ook gescand), .txt, .rtf, .md en .html.
+  - Optioneel **Claude** met een eigen API-sleutel (Instellingen) voor betere herkenning van kookboekfoto's en rommelige tekst.
+  - Alles komt eerst als concept in het receptformulier, zodat je het kunt controleren voor je opslaat.
 
 ## Techniek
+- `js/import.js` (scherm), `js/importers.js` (ophalen, OCR, Word/PDF), `js/parse.js` (tekst en webpagina's naar recept), `js/ai.js` (Claude). Bibliotheken voor OCR en PDF staan in `vendor/` en worden pas geladen als je ze gebruikt.
 - Geen build-stap, geen afhankelijkheden: gewone HTML, CSS en JavaScript-modules.
 - Data staat lokaal in IndexedDB (`js/db.js`). Alle opslag loopt via dat bestand, zodat later een overstap naar Supabase (sync en meerdere gebruikers) eenvoudig is.
 - `sw.js` maakt de app offline bruikbaar. Verhoog `CACHE` (en `APP_VERSION` in `index.html`) bij elke nieuwe versie.

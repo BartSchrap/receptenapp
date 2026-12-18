@@ -1,0 +1,328 @@
+// Scherm "Recept importeren": link, foto/scan, tekst plakken of bestand.
+// Het resultaat gaat als concept naar het gewone receptformulier, zodat je alles kunt controleren voor je opslaat.
+
+import { esc, resizeImage } from './util.js';
+import { parseHtml, parseRecipeText, normalizeImported } from './parse.js';
+import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64 } from './importers.js';
+import { aiAvailable, aiExtract } from './ai.js';
+
+const DRAFT_KEY = 'importDraft';
+
+export function takeImportDraft() {
+  const raw = sessionStorage.getItem(DRAFT_KEY);
+  if (!raw) return null;
+  sessionStorage.removeItem(DRAFT_KEY);
+  try { return JSON.parse(raw); } catch (e) { return null; }
+}
+
+function openDraft(recipe) {
+  const r = normalizeImported(recipe);
+  delete r._imageUrl;
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(r));
+  } catch (e) {
+    // Foto te groot voor de tijdelijke opslag: zonder foto verder.
+    r.photo = '';
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(r));
+  }
+  location.hash = '#/nieuw?import=1';
+}
+
+const TABS = [
+  ['link', 'Link'],
+  ['foto', 'Foto of scan'],
+  ['tekst', 'Tekst plakken'],
+  ['bestand', 'Bestand'],
+];
+
+let lastTab = 'link';
+
+export function renderImport(app, header, initialTab) {
+  const shared = (() => {
+    try { return JSON.parse(sessionStorage.getItem('shareIn')) || null; } catch (e) { return null; }
+  })();
+  sessionStorage.removeItem('shareIn');
+  let tab = initialTab || (shared ? (shared.url ? 'link' : 'tekst') : lastTab);
+  const ai = aiAvailable();
+  let photos = []; // File-objecten voor tekstherkenning
+  let busy = false;
+
+  app.innerHTML = `
+    ${header('Recept importeren', { back: '#/' })}
+    <div class="page import">
+      <div class="tabs" role="tablist">
+        ${TABS.map(([id, label]) => `<button role="tab" class="tab" data-tab="${id}" aria-selected="${id === tab}">${label}</button>`).join('')}
+      </div>
+
+      <section class="tab-panel" data-panel="link">
+        <p>Plak de link van een recept op een website. De meeste receptensites (zoals Allerhande, 24Kitchen, Leukerecepten en BBC Good Food) worden automatisch herkend.</p>
+        <form id="link-form" class="inline-form">
+          <input type="url" id="url" placeholder="https://…" inputmode="url" autocomplete="off" required value="${esc(shared?.url || '')}">
+          <button class="btn primary" type="submit">Ophalen</button>
+        </form>
+        <p><button class="btn link" id="paste-url" type="button">Link uit klembord plakken</button></p>
+      </section>
+
+      <section class="tab-panel" data-panel="foto">
+        <p>Maak een foto van een kookboekpagina of kies screenshots en foto's. Meerdere foto's van één recept (bijvoorbeeld twee pagina's) worden samengevoegd.</p>
+        <div class="photo-buttons">
+          <label class="btn big">📷 Foto maken<input type="file" accept="image/*" capture="environment" id="camera" hidden></label>
+          <label class="btn big">🖼 Kies foto's of screenshots<input type="file" accept="image/*" multiple id="pick" hidden></label>
+        </div>
+        <div class="thumbs" id="thumbs"></div>
+        <label class="check" id="use-photo-wrap" hidden><input type="checkbox" id="use-photo"> Eerste foto ook als receptfoto gebruiken</label>
+        <p><button class="btn primary big" id="ocr-go" type="button" disabled>Recept herkennen</button></p>
+      </section>
+
+      <section class="tab-panel" data-panel="tekst">
+        <p>Plak hier de tekst van een recept, bijvoorbeeld uit een e-mail, een notitie of een website. Je kunt hier ook een afbeelding plakken.</p>
+        <textarea id="paste" rows="12" placeholder="Titel&#10;&#10;Ingrediënten&#10;200 g bloem&#10;…&#10;&#10;Bereiding&#10;1. …">${esc(shared?.text || '')}</textarea>
+        <p class="actions">
+          <button class="btn primary" id="text-go" type="button">Omzetten naar recept</button>
+          <button class="btn link" id="paste-text" type="button">Plakken uit klembord</button>
+        </p>
+      </section>
+
+      <section class="tab-panel" data-panel="bestand">
+        <p>Kies een Word-document (.docx), PDF, tekstbestand of opgeslagen webpagina. Je kunt een bestand ook hierheen slepen.</p>
+        <label class="btn big">📄 Bestand kiezen<input type="file" id="file" hidden
+          accept=".docx,.odt,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/html,image/*"></label>
+        <p class="muted">Werkt met Word (.docx), OpenOffice (.odt), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
+      </section>
+
+      <div class="ai-row">
+        ${ai ? `<label class="check"><input type="checkbox" id="use-ai" ${localStorage.getItem('useAi') === '0' ? '' : 'checked'}> Slim herkennen met Claude</label>
+          <span class="muted">Beter bij foto's en rommelige tekst. Kost een paar cent per recept via je eigen sleutel.</span>`
+        : `<span class="muted">Tip: met een eigen Claude-sleutel worden foto's van kookboeken veel beter herkend. <a href="#/instellingen">Instellen</a></span>`}
+      </div>
+
+      <div class="status" id="status" hidden role="status"><span class="spinner" aria-hidden="true"></span><span id="status-text"></span></div>
+      <div class="error" id="error" hidden></div>
+
+      <section class="review" id="review" hidden>
+        <h2>Gevonden tekst</h2>
+        <p class="muted">Controleer de tekst en haal weg wat niet bij het recept hoort. Zet eventueel "Ingrediënten" en "Bereiding" als kopjes boven de lijsten; dan wordt alles beter herkend.</p>
+        <textarea id="review-text" rows="14"></textarea>
+        <p class="actions">
+          <button class="btn primary" id="review-go" type="button">Omzetten naar recept</button>
+          ${ai ? '<button class="btn" id="review-ai" type="button">Met Claude omzetten</button>' : ''}
+        </p>
+      </section>
+    </div>`;
+
+  const $ = s => app.querySelector(s);
+  const statusEl = $('#status');
+  const errorEl = $('#error');
+  const reviewEl = $('#review');
+  const reviewText = $('#review-text');
+  let reviewContext = {}; // extra info bij de te controleren tekst (bron, foto)
+
+  function showTab(id) {
+    tab = id;
+    lastTab = id;
+    app.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
+    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = p.dataset.panel !== id; });
+  }
+  showTab(tab);
+  app.querySelector('.tabs').onclick = e => { const t = e.target.closest('[data-tab]'); if (t) showTab(t.dataset.tab); };
+
+  const useAi = () => {
+    const box = $('#use-ai');
+    return !!(box && box.checked);
+  };
+  if ($('#use-ai')) $('#use-ai').onchange = e => localStorage.setItem('useAi', e.target.checked ? '1' : '0');
+
+  function setStatus(msg) {
+    statusEl.hidden = !msg;
+    $('#status-text').textContent = msg || '';
+  }
+  function setError(msg, details) {
+    errorEl.hidden = !msg;
+    errorEl.innerHTML = msg ? `<p>${esc(msg)}</p>${details && details.length ? `<details><summary>Details</summary><ul>${details.map(d => `<li>${esc(d)}</li>`).join('')}</ul></details>` : ''}` : '';
+  }
+  async function run(fn) {
+    if (busy) return;
+    busy = true;
+    setError('');
+    app.querySelector('.import').classList.add('busy');
+    try {
+      await fn();
+    } catch (e) {
+      console.error(e);
+      setError(e.message || String(e), e.details);
+    } finally {
+      busy = false;
+      app.querySelector('.import')?.classList.remove('busy');
+      setStatus('');
+    }
+  }
+
+  function showReview(text, ctx = {}) {
+    reviewContext = ctx;
+    reviewText.value = text;
+    reviewEl.hidden = false;
+    reviewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function finishFromText(text, ctx = {}) {
+    const r = parseRecipeText(text, { fallbackTitle: ctx.title || '' });
+    if (ctx.source && !r.source) r.source = ctx.source;
+    if (ctx.photo) r.photo = ctx.photo;
+    if (!r.ingredients.length && !r.steps.length) {
+      setError('Er is geen recept herkend in deze tekst. Zet "Ingrediënten" en "Bereiding" als kopjes in de tekst en probeer opnieuw, of vul het recept zelf in.');
+      return;
+    }
+    openDraft(r);
+  }
+
+  async function finishWithAi(input, ctx = {}) {
+    const r = await aiExtract(input, setStatus);
+    if (ctx.source && !r.source) r.source = ctx.source;
+    if (ctx.photo) r.photo = ctx.photo;
+    openDraft(r);
+  }
+
+  // ---------- Link ----------
+  async function importUrl(url) {
+    url = url.trim();
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    let parsed;
+    try { parsed = new URL(url); } catch (e) { throw new Error('Dit is geen geldige link.'); }
+    const html = await fetchPage(parsed.href, setStatus);
+    setStatus('Recept zoeken op de pagina…');
+    const res = parseHtml(html, parsed.href);
+    if (res.recipe) {
+      const r = res.recipe;
+      if (r._imageUrl) {
+        setStatus('Foto ophalen…');
+        r.photo = await fetchImageAsPhoto(r._imageUrl);
+      }
+      openDraft(r);
+      return;
+    }
+    // Geen gestructureerd recept op de pagina: tekst gebruiken.
+    let photo = '';
+    if (res.imageUrl) { setStatus('Foto ophalen…'); photo = await fetchImageAsPhoto(res.imageUrl); }
+    const ctx = { source: parsed.href, photo, title: res.title };
+    if (useAi() && res.text) return finishWithAi({ text: res.text, pageUrl: parsed.href }, ctx);
+    if (!res.text) throw new Error('Op deze pagina is geen recept gevonden.');
+    setError('Deze website geeft het recept niet in een standaardvorm door. Hieronder staat de tekst van de pagina; haal weg wat niet bij het recept hoort en zet het om.');
+    showReview(res.text, ctx);
+  }
+
+  $('#link-form').onsubmit = e => {
+    e.preventDefault();
+    run(() => importUrl($('#url').value));
+  };
+  $('#paste-url').onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      const m = t.match(/https?:\/\/\S+/);
+      $('#url').value = m ? m[0] : t.trim();
+      if (m) run(() => importUrl(m[0]));
+    } catch (e) { setError('Plakken lukt niet automatisch. Houd je vinger in het veld en kies "Plak".'); }
+  };
+
+  // ---------- Foto's ----------
+  const thumbs = $('#thumbs');
+  function drawThumbs() {
+    thumbs.innerHTML = photos.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Foto ${i + 1}"><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
+    $('#ocr-go').disabled = !photos.length;
+    $('#use-photo-wrap').hidden = !photos.length;
+  }
+  thumbs.onclick = e => {
+    const i = e.target.dataset.rm;
+    if (i !== undefined) { photos.splice(Number(i), 1); drawThumbs(); }
+  };
+  function addPhotos(files) {
+    const imgs = [...files].filter(f => fileKind(f) === 'image');
+    if (!imgs.length) return;
+    photos.push(...imgs);
+    showTab('foto');
+    drawThumbs();
+  }
+  $('#camera').onchange = e => { addPhotos(e.target.files); e.target.value = ''; };
+  $('#pick').onchange = e => { addPhotos(e.target.files); e.target.value = ''; };
+
+  async function importImages(files, ctx = {}) {
+    if ($('#use-photo')?.checked && !ctx.photo) ctx.photo = await resizeImage(files[0]);
+    if (useAi()) {
+      setStatus('Foto\'s voorbereiden…');
+      const images = [];
+      for (const f of files.slice(0, 8)) images.push(await imageToBase64(f));
+      return finishWithAi({ images }, ctx);
+    }
+    const text = await ocrImages(files, setStatus);
+    if (!text.trim()) throw new Error('Er is geen tekst gevonden op de foto. Probeer een scherpere foto, recht van boven en met goed licht.');
+    showReview(text, ctx);
+  }
+  $('#ocr-go').onclick = () => run(() => importImages(photos));
+
+  // ---------- Tekst ----------
+  $('#text-go').onclick = () => run(async () => {
+    const text = $('#paste').value.trim();
+    if (!text) throw new Error('Plak eerst de tekst van een recept.');
+    const url = text.match(/^https?:\/\/\S+$/);
+    if (url) return importUrl(url[0]);
+    if (useAi()) return finishWithAi({ text });
+    return finishFromText(text);
+  });
+  $('#paste-text').onclick = async () => {
+    try { $('#paste').value = await navigator.clipboard.readText(); }
+    catch (e) { setError('Plakken lukt niet automatisch. Houd je vinger in het tekstveld en kies "Plak".'); }
+  };
+
+  // ---------- Bestanden ----------
+  async function importFile(file) {
+    const res = await readFile(file, setStatus);
+    if (res.images) return importImages(res.images);
+    if (res.html) {
+      const p = parseHtml(res.html, '');
+      if (p.recipe) { delete p.recipe.source; return openDraft(p.recipe); }
+      res.text = p.text;
+    }
+    const ctx = {};
+    if (res.image) ctx.photo = await resizeImage(res.image).catch(() => '');
+    if (res.scanned) {
+      // Gescande PDF zonder tekst: pagina's als foto's herkennen.
+      const imgs = await pdfToImages(res.pdf, setStatus);
+      return importImages(imgs, ctx);
+    }
+    if (!res.text || !res.text.trim()) throw new Error('Er staat geen tekst in dit bestand.');
+    if (useAi()) return finishWithAi({ text: res.text }, ctx);
+    showReview(res.text, ctx);
+  }
+  $('#file').onchange = e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) run(() => importFile(f));
+  };
+
+  // ---------- Controleren ----------
+  $('#review-go').onclick = () => run(() => finishFromText(reviewText.value, reviewContext));
+  if ($('#review-ai')) $('#review-ai').onclick = () => run(() => finishWithAi({ text: reviewText.value, pageUrl: reviewContext.source || '' }, reviewContext));
+
+  // ---------- Slepen en plakken van afbeeldingen/bestanden ----------
+  const page = app.querySelector('.import');
+  page.addEventListener('dragover', e => { e.preventDefault(); page.classList.add('drop'); });
+  page.addEventListener('dragleave', () => page.classList.remove('drop'));
+  page.addEventListener('drop', e => {
+    e.preventDefault();
+    page.classList.remove('drop');
+    const files = [...(e.dataTransfer?.files || [])];
+    if (!files.length) {
+      const url = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
+      if (/^https?:\/\//.test(url)) { showTab('link'); $('#url').value = url.trim(); run(() => importUrl(url)); }
+      return;
+    }
+    if (files.every(f => fileKind(f) === 'image')) addPhotos(files);
+    else run(() => importFile(files[0]));
+  });
+  page.addEventListener('paste', e => {
+    const files = [...(e.clipboardData?.files || [])].filter(f => fileKind(f) === 'image');
+    if (files.length) { e.preventDefault(); addPhotos(files); }
+  });
+
+  // Gedeelde link (vanuit een andere app) direct ophalen.
+  if (shared?.url) run(() => importUrl(shared.url));
+}
