@@ -438,9 +438,11 @@ async function renderEdit(id, draft = null) {
 
       <label class="full">Ingrediënten <small>(één per regel; een regel die eindigt op een dubbele punt wordt een kopje, bijv. "Voor de saus:")</small>
         <textarea name="ingredients" rows="10" placeholder="400 g spaghetti&#10;2 tenen knoflook&#10;1 el olijfolie">${esc((r.ingredients || []).join('\n'))}</textarea></label>
+      <div class="full list-preview" id="ing-preview" aria-live="polite"></div>
 
       <label class="full">Bereidingsstappen <small>(één stap per regel; nummering gaat automatisch)</small>
         <textarea name="steps" rows="12" placeholder="Breng een grote pan water aan de kook.&#10;Kook de spaghetti in 9 minuten beetgaar.">${esc((r.steps || []).join('\n'))}</textarea></label>
+      <div class="full list-preview" id="steps-preview" aria-live="polite"></div>
 
       <label class="full">Benodigdheden <small>(keukengerei, gescheiden door komma's)</small><input name="equipment" value="${esc((r.equipment || []).join(', '))}" placeholder="Bijv. ovenschaal, staafmixer"></label>
 
@@ -465,6 +467,19 @@ async function renderEdit(id, draft = null) {
     </form>`;
 
   const form = app.querySelector('#edit');
+  // Voorbeeld van de lijsten zoals ze in het recept komen: bolletjes en nummers.
+  const lines = v => v.split('\n').map(l => l.trim()).filter(Boolean);
+  const updatePreview = () => {
+    const ing = lines(form.ingredients.value);
+    const st = lines(form.steps.value);
+    app.querySelector('#ing-preview').innerHTML = ing.length ? `<p class="muted">Zo komt het in het recept:</p>${renderIngredientList(ing, 1)}` : '';
+    app.querySelector('#steps-preview').innerHTML = st.length ? `<p class="muted">Zo komt het in het recept:</p><ol class="steps">${stepItems(st).map(x => x.heading
+      ? `<li class="step-heading">${esc(x.heading)}</li>`
+      : `<li><span class="num">${x.n}</span><span>${esc(x.text)}</span></li>`).join('')}</ol>` : '';
+  };
+  form.ingredients.addEventListener('input', updatePreview);
+  form.steps.addEventListener('input', updatePreview);
+  updatePreview();
   let rating = Number(r.rating) || 0;
   form.addEventListener('input', () => { dirty = true; });
 

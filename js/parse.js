@@ -416,6 +416,36 @@ function splitNumberedSteps(lines) {
   return out;
 }
 
+// Soorten tijd. Actief: je bent zelf bezig. Wachten: het gerecht staat (marineren, oven, rijzen, stoven...).
+export const TIME_WORDS = {
+  active: ['voorbereiden', 'voorbereiding', 'voorbereidingstijd', 'voorbereidingsduur', 'bereiden', 'bereiding', 'bereidingstijd', 'bereidingsduur',
+    'actieve tijd', 'actief', 'werktijd', 'hands-on', 'handelingstijd', 'kooktijd', 'koken', 'snijden', 'prep time', 'prep', 'preparation time', 'active time'],
+  wait: ['marineren', 'marineertijd', 'wachten', 'wachttijd', 'wachtijd', 'rusten', 'rusttijd', 'laten rusten', 'rijzen', 'rijstijd', 'rijtijd', 'laten rijzen',
+    'oventijd', 'in de oven', 'oven', 'baktijd', 'bakken', 'stoven', 'stooftijd', 'sudderen', 'suddertijd', 'garen', 'gaartijd', 'nagaren',
+    'afkoelen', 'koelen', 'koeltijd', 'koelkast', 'opstijven', 'opstijftijd', 'laten staan', 'weken', 'weektijd', 'trekken', 'laten trekken', 'intrekken',
+    'inwerken', 'invriezen', 'vriezer', 'pekelen', 'fermenteren', 'ontdooien', 'cook time', 'cooking time', 'baking time', 'resting time', 'chill time', 'marinating'],
+  total: ['totaal', 'totale tijd', 'totale bereidingstijd', 'total', 'total time', 'klaar in', 'tijd totaal'],
+};
+const TIME_LABELS = Object.entries(TIME_WORDS).flatMap(([kind, ws]) => ws.map(w => [kind, w])).sort((a, b) => b[1].length - a[1].length);
+const DUR_RE = /\d+([.,]\d+)?\s*(dagen|dag|uur|uren|u|hours?|hrs?|h|minuten|minuut|min|mins|m)\b/;
+
+// Herkent "Voorbereiden 15 minuten", "Tijd marineren: 2 uur", "25 min bereiden", "Oventijd 1 uur".
+function timeOf(line) {
+  const l = line.toLowerCase().replace(/[^a-z0-9à-ÿ:.,\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (l.length > 50 || !DUR_RE.test(l)) return null;
+  const words = l.replace(/^(tijd|duur)\s*:?\s*/, '');
+  for (const [kind, w] of TIME_LABELS) {
+    const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const before = new RegExp(`^${esc}\\s*(tijd)?\\s*:?\\s*(ca\\.?|circa|ongeveer|±)?\\s*\\d`);
+    const after = new RegExp(`^(ca\\.?|circa|ongeveer|±)?\\s*\\d+([.,]\\d+)?\\s*\\S+(\\s*(en\\s*)?\\d+\\s*\\S+)?\\s*${esc}\\s*$`);
+    if (before.test(words) || after.test(words)) {
+      const minutes = parseDutchDuration(words);
+      if (minutes) return { kind, minutes };
+    }
+  }
+  return null;
+}
+
 function extractMeta(lines, r) {
   const rest = [];
   for (const line of lines) {
@@ -433,22 +463,20 @@ function extractMeta(lines, r) {
       used = true;
     }
     // Losse regel met alleen een tijd ("30 min", "1 uur 15 min") is de bereidingstijd.
-    if (!used && !r.prepTime && l.length < 25 && /^[^a-z0-9]*\d+([.,]\d+)?\s*(min(uten|uut|\.)?|m|uur|u|hr|hours?)\b(\s*(en\s*)?\d+\s*(min(uten)?|m)\b)?[^a-z0-9]*$/.test(l)) {
-      r.prepTime = parseDutchDuration(l) || null; used = !!r.prepTime;
+    if (!used && !r._active && l.length < 25 && /^[^a-z0-9]*\d+([.,]\d+)?\s*(min(uten|uut|\.)?|m|uur|u|hr|hours?)\b(\s*(en\s*)?\d+\s*(min(uten)?|m)\b)?[^a-z0-9]*$/.test(l)) {
+      r._active = parseDutchDuration(l) || 0; used = !!r._active;
     }
     if (!used && !r.difficulty && (m = l.match(/^(moeilijkheid(sgraad)?|niveau|difficulty)\s*:?\s*(makkelijk|eenvoudig|simpel|gemiddeld|normaal|moeilijk|uitdagend|easy|medium|hard)\b/))) {
       r.difficulty = /makkelijk|eenvoudig|simpel|easy/.test(m[3]) ? 'Makkelijk' : /moeilijk|uitdagend|hard/.test(m[3]) ? 'Uitdagend' : 'Gemiddeld';
       used = true;
     }
     if (l.length < 80) {
-      if (!r.prepTime && /(bereidingstijd|voorbereiding(stijd)?|prep(aration)? time|actieve tijd|kooktijd|bereiden|tijd)\s*:?\s*\d/.test(l) && !/(oven|wacht|rijs|marineer|stoof|total)/.test(l)) {
-        r.prepTime = parseDutchDuration(l.split(/:\s*/).slice(1).join(' ') || l) || null; used = true;
-      }
-      if (!r.waitTime && /(oventijd|baktijd|wachtt?ijd|rijstijd|marineertijd|stooftijd|cook(ing)? time|in de oven)\s*:?\s*\d/.test(l)) {
-        r.waitTime = parseDutchDuration(l) || null; used = true;
-      }
-      if (!r._totalTime && /(totale tijd|totaal|total time|klaar in)\s*:?\s*\d/.test(l)) {
-        r._totalTime = parseDutchDuration(l) || null; used = true;
+      const t = timeOf(line);
+      if (t) {
+        if (t.kind === 'active') r._active = (r._active || 0) + t.minutes;
+        else if (t.kind === 'wait') r._wait = (r._wait || 0) + t.minutes;
+        else if (!r._totalTime) r._totalTime = t.minutes;
+        used = true;
       }
       if (!r.ovenTemp && (m = line.match(/(\d{2,3})\s*(?:°|graden|º)\s*c?(?:elsius)?(\s*hete\s*lucht|\s*heteluchtoven|\s*boven-?\s*en\s*onderwarmte)?/i)) && /oven|verwarm|°|graden/i.test(l)) {
         r.ovenTemp = `${m[1]} °C${m[2] ? ' ' + m[2].trim().replace(/\s+/g, ' ') : ''}`;
@@ -459,9 +487,51 @@ function extractMeta(lines, r) {
       if ((m = l.match(/^(bron|source|uit)\s*:\s*(.+)$/))) { r.source = line.split(/:\s*/).slice(1).join(':').trim(); used = true; }
       if ((m = l.match(/^(tags?|trefwoorden|keywords)\s*:\s*(.+)$/))) { r.tags = keywordsToTags(m[2]); used = true; }
     }
+    if (!used && /^(bewaren|bewaar|houdbaar|houdbaarheid|bewaartip|tip:? bewaren)\b/i.test(line) && line.length < 160) {
+      (r._storage = r._storage || []).push(line); used = true;
+    }
     if (!used) rest.push(line);
   }
   return rest;
+}
+
+const STAPLES = /^(zout|peper|zwarte peper|peper en zout|zout en peper|olie|olijfolie|zonnebloemolie|boter|roomboter|margarine|water|suiker|bloem|bakpapier|ijsblokjes|bakboter)$/i;
+
+function ingredientName(line) {
+  let t = line.replace(QTY_START_RE, ' ').replace(UNIT_ONLY_RE, ' ').replace(/\(.*?\)/g, ' ').split(/[,;]| of | voor /)[0];
+  t = t.replace(/^\s*(?:[-•*]\s*)?(?:\d+(?:[.,/]\d+)?\s*)+/, '').replace(new RegExp(`^\\s*(?:${UNIT_WORDS})\\b\\.?`, 'i'), '');
+  return t.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function formatMinutes(min) {
+  if (!min) return '';
+  const h = Math.floor(min / 60), m = min % 60;
+  if (!h) return `${m} minuten`;
+  return m ? `${h} uur en ${m} minuten` : `${h} uur`;
+}
+
+// Korte beschrijving als het recept er zelf geen heeft, bijv. "Hoofdgerecht met varkenshaas, paprika en ui voor 4 personen. Klaar in 2 uur en 40 minuten."
+function makeDescription(r) {
+  const names = [];
+  const pick = skip => {
+    for (const l of r.ingredients || []) {
+      if (names.length === 3) return;
+      if (/:\s*$/.test(l)) continue;
+      const n = ingredientName(l);
+      if (n.length < 2 || n.length > 30 || skip.test(n) || names.includes(n)) continue;
+      names.push(n);
+    }
+  };
+  pick(STAPLES);
+  if (!names.length) pick(/^(zout|peper|water|olie|.*peper en zout|zout en peper)$/i);
+  if (!names.length) return '';
+  const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' en ' + names[names.length - 1] : names[0];
+  let out = `${r.category || 'Gerecht'} met ${list}`;
+  if (r.servings) out += ` voor ${r.servings} ${r.servingsUnit || 'personen'}`;
+  out += '.';
+  const total = (r.prepTime || 0) + (r.waitTime || 0);
+  if (total) out += ` Klaar in ${formatMinutes(total)}${r.waitTime && r.prepTime ? `, waarvan ${formatMinutes(r.prepTime)} zelf bezig` : ''}.`;
+  return out;
 }
 
 // Zet ruwe tekst (geplakt, uit een foto of document) om naar een recept.
@@ -478,7 +548,7 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
   // Label en waarde die op twee regels terecht zijn gekomen ("Gang" / ": Hoofdgerecht") weer samenvoegen.
   const LABEL_RE = /^(gang|categorie|soort( gerecht)?|aantal personen|personen|porties|bereidingstijd|voorbereidingstijd|kooktijd|wachtt?ijd|oventijd|baktijd|stooftijd|totale tijd|keuken|bron)\s*:?$/i;
   for (let i = 0; i < lines.length - 1; i++) {
-    if (LABEL_RE.test(lines[i]) && lines[i + 1] && lines[i + 1].length < 40 && !sectionOf(lines[i + 1])) {
+    if ((LABEL_RE.test(lines[i]) || (lines[i].length < 30 && timeOf(lines[i] + ' ' + (lines[i + 1] || '')) && !DUR_RE.test(lines[i].toLowerCase()))) && lines[i + 1] && lines[i + 1].length < 40 && !sectionOf(lines[i + 1])) {
       lines[i] = lines[i].replace(/\s*:?$/, '') + ': ' + lines[i + 1].replace(/^[:\s]+/, '');
       lines.splice(i + 1, 1);
     }
@@ -574,11 +644,19 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
   r.variations = joinWrapped(sections.variations.filter(Boolean), 'steps').join('\n');
   r.notes = joinWrapped(sections.notes.filter(Boolean), 'steps').join('\n');
 
+  if (r._active) r.prepTime = r._active;
+  if (r._wait) r.waitTime = r._wait;
   if (r._totalTime) {
     if (!r.prepTime && !r.waitTime) r.prepTime = r._totalTime;
     else if (r.prepTime && !r.waitTime && r._totalTime > r.prepTime) r.waitTime = r._totalTime - r.prepTime;
+    else if (!r.prepTime && r.waitTime && r._totalTime > r.waitTime) r.prepTime = r._totalTime - r.waitTime;
   }
-  delete r._totalTime;
+  delete r._totalTime; delete r._active; delete r._wait;
+  if (r._storage) {
+    r.notes = [r._storage.join('\n'), r.notes].filter(Boolean).join('\n');
+    delete r._storage;
+  }
+  if (!r.description) r.description = makeDescription(r);
   if (r._more) {
     r.notes = [r.notes, 'Let op: op de foto of in het document stond nog een recept. Importeer dat apart.'].filter(Boolean).join('\n');
     delete r._more;
