@@ -163,8 +163,10 @@ select { -webkit-appearance: none; appearance: none; background-image: linear-gr
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .section-head h2 { margin: 0; }
 .stepper { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; }
-.ingredients { list-style: none; padding: 0; margin: 0 0 12px; }
+.ingredients { list-style: disc; padding: 0 0 0 1.3em; margin: 0 0 12px; }
 .ingredients li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ingredients li::marker { color: var(--accent); }
+.cook-body .ingredients { list-style: none; padding-left: 0; }
 .ing-heading { margin: 16px 0 4px; font-family: var(--font); font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); }
 .qty { margin-right: .05em; }
 .steps { list-style: none; padding: 0; margin: 0; }

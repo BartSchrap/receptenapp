@@ -398,7 +398,7 @@ async function renderEdit(id, draft = null) {
     ${header(existing ? 'Recept wijzigen' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : draft ? '#/importeren' : '#/',
       actions: '<button class="btn primary" form="edit" type="submit">Opslaan</button>' })}
     <form class="page form" id="edit" autocomplete="off">
-      ${draft ? `<div class="full import-banner">Geïmporteerd recept. Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
+      ${draft ? `<div class="full import-banner">Geïmporteerd recept. ${draft._unsure ? 'Ingrediënten en bereiding waren niet goed te onderscheiden, dus alle tekst staat nu bij de bereiding. Verplaats de ingrediënten naar het ingrediëntenveld. ' : ''}Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
       ${!existing && !draft ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het</a>.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
 

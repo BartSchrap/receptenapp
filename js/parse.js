@@ -279,16 +279,63 @@ const SECTION_PATTERNS = [
   ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?)\b/i],
 ];
 
+// Kopwoorden die ook met OCR-foutjes ("lngrediënten", "Bereidlng") nog herkend worden.
+const FUZZY_HEADERS = [
+  ['ingredients', ['ingredienten', 'ingredients', 'ingredient', 'benodigdheden', 'boodschappen', 'boodschappenlijst']],
+  ['steps', ['bereiding', 'bereidingswijze', 'werkwijze', 'instructies', 'instructions', 'directions', 'preparation']],
+  ['variations', ['variaties', 'serveertips']],
+  ['notes', ['notities', 'opmerkingen']],
+];
+
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+// Maakt van een (OCR-)woord een vergelijkbare vorm: kleine letters, zonder accenten en typische verwisselingen.
+function headerWord(w) {
+  return w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/^[l1|!]/, m => 'i')
+    .replace(/[1|!]/g, 'i').replace(/0/g, 'o').replace(/5/g, 's').replace(/rn/g, 'm')
+    .replace(/[^a-z]/g, '');
+}
+
+function fuzzySection(l) {
+  const m = l.match(/^(\S+)\s*(.*)$/);
+  if (!m) return null;
+  const word = headerWord(m[1]);
+  if (word.length < 6) return null;
+  for (const [name, words] of FUZZY_HEADERS) {
+    for (const w of words) {
+      const cand = headerWord(w);
+      if (editDistance(word, cand) <= Math.floor(cand.length / 6)) return { name, rest: m[2].replace(/^[\s:.-]+/, '') };
+    }
+  }
+  return null;
+}
+
 function sectionOf(line) {
-  const l = line.replace(/^[#*\s]+/, '').replace(/[*_]+/g, '').trim();
-  if (l.length > 45) return null;
+  // Opsommingstekens, hekjes en losse OCR-tekens voor het kopwoord negeren ("e Ingrediënten", "# Bereiding").
+  const l = line.replace(/^[#*\s]+/, '').replace(/[*_]+/g, '').replace(/^(?:[-•·▪●○◦«»°+>|=~]|[eo](?=\s))\s*/, '').replace(/[\s:;.,|_-]+$/, '').trim();
+  if (!l || l.length > 45) return null;
+  const okRest = rest => !rest || /^(voor|for|\(|:)/i.test(rest) || rest.length < 25;
   for (const [name, re] of SECTION_PATTERNS) {
     if (re.test(l)) {
       // "Ingrediënten voor 4 personen:" is een kop; "Ingrediënten mengen en..." niet.
       const rest = l.replace(re, '').replace(/^[\s:.-]+/, '');
-      if (!rest || /^(voor|for|\(|:)/i.test(rest) || rest.length < 25) return { name, rest };
+      if (okRest(rest)) return { name, rest };
     }
   }
+  const f = fuzzySection(l);
+  if (f && (!f.rest || /^(voor|for|\()/i.test(f.rest))) return f;
   return null;
 }
 
@@ -417,7 +464,7 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
     if (!line) { sections[current].push(''); continue; }
     const sec = sectionOf(line);
     // Een tweede ingrediëntenlijst na de bereiding hoort bij het volgende recept: daar stoppen.
-    if (sec && sec.name === 'ingredients' && sections.steps.filter(Boolean).length) {
+    if (sec && sec.name === 'ingredients' && sections.steps.filter(Boolean).length && sections.ingredients.filter(Boolean).length) {
       // De titel van het volgende recept staat vlak boven die kop; die weghalen.
       while (sections.steps.length && (!sections.steps[sections.steps.length - 1] || sections.steps[sections.steps.length - 1].length < 70 && !/[.!]$/.test(sections.steps[sections.steps.length - 1]))) sections.steps.pop();
       r._more = true;
@@ -465,6 +512,11 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
       else { inSteps = true; sections.steps.push(l); }
     }
     sections.ingredients = ing;
+  } else if (!sections.ingredients.filter(Boolean).length && sections.steps.filter(Boolean).length) {
+    // Alleen een bereidingskop: ingrediënt-achtige regels erboven zijn de ingrediënten.
+    const keep = [];
+    for (const l of pre) (looksLikeIngredient(l) || (sections.ingredients.length && /:\s*$/.test(l) && l.length < 40) ? sections.ingredients : keep).push(l);
+    pre = keep;
   }
 
   r.description = pre.filter(l => !/^(https?:|www\.)/i.test(l)).join(' ').slice(0, 600);
@@ -482,6 +534,11 @@ export function parseRecipeText(text, { fallbackTitle = '' } = {}) {
   r.steps = splitNumberedSteps(joinWrapped(sections.steps.filter(Boolean), 'steps'))
     .map(l => l.replace(BULLET_RE, '').replace(STEP_NUM_RE, '').trim())
     .filter(Boolean);
+  if (!r.ingredients.length && !r.steps.length && pre.length) {
+    r.steps = splitNumberedSteps(joinWrapped(pre, 'steps')).map(l => l.replace(STEP_NUM_RE, '').trim()).filter(Boolean);
+    r.description = '';
+    r._unsure = true;
+  }
   r.variations = joinWrapped(sections.variations.filter(Boolean), 'steps').join('\n');
   r.notes = joinWrapped(sections.notes.filter(Boolean), 'steps').join('\n');
 

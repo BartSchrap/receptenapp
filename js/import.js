@@ -109,7 +109,7 @@ export function renderImport(app, header, initialTab) {
 
       <section class="review" id="review" hidden>
         <h2>Gevonden tekst</h2>
-        <p class="muted">Controleer de tekst en haal weg wat niet bij het recept hoort. Zet eventueel "Ingrediënten" en "Bereiding" als kopjes boven de lijsten; dan wordt alles beter herkend.</p>
+        <p class="muted">Controleer de tekst en haal weg wat niet bij het recept hoort. Het woord "Ingrediënten" of "Bereiding" op een eigen regel geldt als kopje: wat eronder staat wordt de ingrediëntenlijst of de bereiding.</p>
         <textarea id="review-text" rows="14"></textarea>
         <p class="actions">
           <button class="btn primary" id="review-go" type="button">Omzetten naar recept</button>
@@ -176,8 +176,8 @@ export function renderImport(app, header, initialTab) {
     const r = parseRecipeText(text, { fallbackTitle: ctx.title || '' });
     if (ctx.source && !r.source) r.source = ctx.source;
     if (ctx.photo) r.photo = ctx.photo;
-    if (!r.ingredients.length && !r.steps.length) {
-      setError('Er is geen recept herkend in deze tekst. Zet "Ingrediënten" en "Bereiding" als kopjes in de tekst en probeer opnieuw, of vul het recept zelf in.');
+    if (!r.title && !r.description && !r.ingredients.length && !r.steps.length) {
+      setError('Er staat geen tekst om om te zetten.');
       return;
     }
     openDraft(r);
