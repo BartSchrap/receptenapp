@@ -86,10 +86,10 @@ export function renderImport(app, header, initialTab) {
       </section>
 
       <section class="tab-panel" data-panel="bestand">
-        <p>Kies een Word-document (.docx), PDF, tekstbestand of opgeslagen webpagina. Je kunt een bestand ook hierheen slepen.</p>
+        <p>Kies een Word-document (.docx), OpenOffice-document (.odt), Pages-document, PDF, tekstbestand of opgeslagen webpagina. Je kunt een bestand ook hierheen slepen.</p>
         <label class="btn big">📄 Bestand kiezen<input type="file" id="file" hidden
-          accept=".docx,.odt,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/html,image/*"></label>
-        <p class="muted">Werkt met Word (.docx), OpenOffice (.odt), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
+          accept=".docx,.odt,.pages,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/vnd.apple.pages,application/x-iwork-pages-sffpages,text/plain,text/html,image/*"></label>
+        <p class="muted">Werkt met Word (.docx), OpenOffice en LibreOffice (.odt), Apple Pages (.pages), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
       </section>
 
       <div class="ai-row">

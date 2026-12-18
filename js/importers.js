@@ -183,6 +183,7 @@ export function fileKind(file) {
   if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
   if (name.endsWith('.docx') || type.includes('wordprocessingml')) return 'docx';
   if (name.endsWith('.odt') || type.includes('opendocument.text')) return 'odt';
+  if (/\.pages(\.zip)?$/.test(name) || type.includes('iwork.pages') || type.includes('x-iwork-pages')) return 'pages';
   if (name.endsWith('.doc') || type === 'application/msword') return 'doc';
   if (name.endsWith('.rtf') || type.includes('rtf')) return 'rtf';
   if (/\.(html?|webarchive|mhtml?)$/.test(name) || type === 'text/html') return 'html';
@@ -291,6 +292,131 @@ async function odtToText(file) {
   return { text: lines.join('\n').trim(), image: null };
 }
 
+// ---------- Apple Pages ----------
+// Een .pages-bestand is een zip met Index/Document.iwa: Snappy-gecomprimeerde protobuf-berichten.
+// We pakken de tekst uit zonder het volledige formaat te kennen: tekstvelden van de tekstopslag
+// (veldnummer 3, type string) worden opgezocht. Lukt dat niet, dan gebruiken we de voorbeeldafbeelding
+// van de eerste pagina en herkennen we die tekst.
+
+function snappyDecompress(src) {
+  let pos = 0;
+  let len = 0;
+  let shift = 0;
+  for (;;) {
+    if (pos >= src.length || shift > 28) throw new Error('Ongeldige compressie');
+    const b = src[pos++];
+    len |= (b & 0x7f) << shift;
+    if (b < 0x80) break;
+    shift += 7;
+  }
+  const out = new Uint8Array(len);
+  let op = 0;
+  while (pos < src.length && op < len) {
+    const tag = src[pos++];
+    const type = tag & 3;
+    if (type === 0) {
+      let n = tag >> 2;
+      if (n >= 60) {
+        const bytes = n - 59;
+        n = 0;
+        for (let i = 0; i < bytes; i++) n |= src[pos++] << (8 * i);
+      }
+      n += 1;
+      out.set(src.subarray(pos, pos + n), op);
+      pos += n; op += n;
+      continue;
+    }
+    let n;
+    let off;
+    if (type === 1) { n = ((tag >> 2) & 7) + 4; off = ((tag >> 5) << 8) | src[pos++]; }
+    else if (type === 2) { n = (tag >> 2) + 1; off = src[pos] | (src[pos + 1] << 8); pos += 2; }
+    else { n = (tag >> 2) + 1; off = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0; pos += 4; }
+    if (!off || off > op) throw new Error('Ongeldige compressie');
+    for (let i = 0; i < n; i++, op++) out[op] = out[op - off];
+  }
+  return out.subarray(0, op);
+}
+
+function iwaDecompress(buf) {
+  const parts = [];
+  let pos = 0;
+  while (pos + 4 <= buf.length) {
+    const kind = buf[pos];
+    const n = buf[pos + 1] | (buf[pos + 2] << 8) | (buf[pos + 3] << 16);
+    const chunk = buf.subarray(pos + 4, pos + 4 + n);
+    pos += 4 + n;
+    if (kind !== 0 || !n) continue;
+    try { parts.push(snappyDecompress(chunk)); } catch (e) { /* kapot blok overslaan */ }
+  }
+  const total = parts.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+// Zoekt protobuf-velden "nummer 3, string" met leesbare tekst.
+function findTextFields(data) {
+  const dec = new TextDecoder('utf-8', { fatal: true });
+  const found = [];
+  for (let i = 0; i < data.length - 2; i++) {
+    if (data[i] !== 0x1a) continue;
+    let p = i + 1;
+    let len = 0;
+    let shift = 0;
+    let ok = false;
+    for (let k = 0; k < 5 && p < data.length; k++) {
+      const b = data[p++];
+      len |= (b & 0x7f) << shift;
+      shift += 7;
+      if (b < 0x80) { ok = true; break; }
+    }
+    if (!ok || len < 12 || p + len > data.length) continue;
+    let text;
+    try { text = dec.decode(data.subarray(p, p + len)); } catch (e) { continue; }
+    const letters = (text.match(/\p{L}/gu) || []).length;
+    const control = (text.match(/[\u0000-\u0008\u000e-\u001f\ufffc]/g) || []).length;
+    if (letters < len * 0.4 || control > text.length * 0.02) continue;
+    if ((text.match(/\s/g) || []).length < 2) continue;
+    found.push({ at: i, text });
+    i = p + len - 1;
+  }
+  return found;
+}
+
+async function pagesToText(file, onStatus) {
+  onStatus('Pages-document lezen…');
+  const zip = await readZip(file).catch(() => null);
+  if (!zip) throw new Error('Dit Pages-bestand kan niet worden geopend. Exporteer het in Pages als Word (.docx) of PDF (Deel > Exporteer) en probeer het opnieuw.');
+  // Oude Pages-versies (tot 2009): XML.
+  if (zip.names.includes('index.xml')) {
+    const xml = await zip.get('index.xml');
+    const text = xml.replace(/<sf:br\/>|<\/sf:p>|<sf:lnbr\/>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    return { text: text.replace(/\n{3,}/g, '\n\n').trim() };
+  }
+  const name = zip.names.find(n => /(^|\/)Index\/Document\.iwa$/.test(n));
+  let text = '';
+  if (name) {
+    const fields = findTextFields(iwaDecompress(await zip.get(name, false)));
+    if (fields.length) {
+      // De hoofdtekst is het langste tekstveld; losse tekstvakken (zoals een titel) komen erbij.
+      const longest = fields.reduce((a, b) => (b.text.length > a.text.length ? b : a));
+      const extra = fields.filter(f => f !== longest && !longest.text.includes(f.text.trim()) && f.text.trim().split(/\s+/).length >= 3);
+      text = [...extra.filter(f => f.at < longest.at), longest, ...extra.filter(f => f.at > longest.at)]
+        .map(f => f.text).join('\n')
+        .replace(/[\u2028\u2029\r]/g, '\n').replace(/\ufffc/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    }
+  }
+  if (text.replace(/\s/g, '').length > 30) return { text };
+  // Geen tekst gevonden: de voorbeeldafbeelding van de eerste pagina laten herkennen.
+  const preview = zip.names.find(n => /(^|\/)preview\.jpg$/i.test(n)) || zip.names.find(n => /QuickLook\/Thumbnail\.jpg$/i.test(n));
+  if (preview) {
+    const bytes = await zip.get(preview, false);
+    return { images: [new File([bytes], 'pages-voorbeeld.jpg', { type: 'image/jpeg' })] };
+  }
+  throw new Error('Er is geen tekst gevonden in dit Pages-bestand. Exporteer het in Pages als Word (.docx) of PDF en probeer het opnieuw.');
+}
+
 function rtfToText(rtf) {
   return rtf
     .replace(/\\par[d]?/g, '\n')
@@ -366,6 +492,7 @@ export async function readFile(file, onStatus = () => {}) {
   switch (kind) {
     case 'docx': onStatus('Word-document lezen…'); return docxToText(file);
     case 'odt': onStatus('Document lezen…'); return odtToText(file);
+    case 'pages': return pagesToText(file, onStatus);
     case 'rtf': return { text: rtfToText(await file.text()) };
     case 'html': return { html: await file.text() };
     case 'text': return { text: await file.text() };
@@ -376,7 +503,7 @@ export async function readFile(file, onStatus = () => {}) {
     default: {
       const t = await file.text().catch(() => '');
       if (t && !/[\u0000-\u0008]/.test(t.slice(0, 1000))) return { text: t };
-      throw new Error('Dit soort bestand wordt niet ondersteund. Probeer Word (.docx), PDF, tekst of een foto.');
+      throw new Error('Dit soort bestand wordt niet ondersteund. Probeer Word (.docx), OpenOffice (.odt), Pages, PDF, tekst of een foto.');
     }
   }
 }
