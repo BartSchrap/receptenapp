@@ -431,7 +431,7 @@ async function renderEdit(id, draft = null) {
       ${draft ? `<div class="full import-banner">Geïmporteerd recept. ${draft._unsure ? 'Ingrediënten en bereiding waren niet goed te onderscheiden, dus alle tekst staat nu bij de bereiding. Verplaats de ingrediënten naar het ingrediëntenveld. ' : ''}Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
       ${!existing && !draft ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het</a>.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
-      <label class="full">Beschrijving <small>(inleiding of verhaal bij het recept)</small><textarea name="description" rows="4" placeholder="Waar komt het recept vandaan, wat maakt het bijzonder…">${esc(isGeneratedDescription(r.description) ? '' : (r.description || ''))}</textarea></label>
+      <label class="full">Beschrijving <small>(inleiding of verhaal bij het recept)</small><textarea name="description" rows="${Math.min(14, Math.max(3, Math.ceil(((isGeneratedDescription(r.description) ? '' : r.description) || '').length / 70) + 1))}" placeholder="Waar komt het recept vandaan, wat maakt het bijzonder…">${esc(isGeneratedDescription(r.description) ? '' : (r.description || ''))}</textarea></label>
 
       <div class="full photo-field">
         <div class="photo-preview" id="photo-preview">${photo ? `<img src="${photo}" alt="">` : '<span>Geen foto</span>'}</div>
