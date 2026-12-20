@@ -444,6 +444,7 @@ export function renderImport(app, header, initialTab) {
       res.text = p.text;
     }
     const ctx = {};
+    if (res.source) ctx.source = res.source;
     if (res.image) ctx.photo = await resizeImage(res.image).catch(() => '');
     if (res.scanned) {
       // Gescande PDF zonder tekst: pagina's als foto's herkennen.

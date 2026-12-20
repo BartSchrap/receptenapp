@@ -276,8 +276,12 @@ const SECTION_PATTERNS = [
   ['ingredients', /^(ingredi[eë]nten(lijst)?|ingredients?|benodigdheden|benodigd|wat heb je nodig|wat je nodig hebt|dit heb je nodig|je hebt nodig|nodig|boodschappen(lijst(je)?)?|zutaten)\b/i],
   ['steps', /^((voor)?bereiding(swijze|sinstructies)?|kookinstructies|werkwijze|instructies?|instructions?|directions?|method(e)?|aanpak|stappen(plan)?|preparation|zo maak je (het|'t)|zo maak je dit|hoe maak je (het|dit)|aan de slag|bereiden|recept|zubereitung)\b/i],
   ['variations', /^(tips?|variaties?|variatie|variations?|variant(en)?|serveertips?|tip van de kok)\b/i],
-  ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?)\b/i],
+  ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?|achtergrond(info)?|bereidingstips?|kooktips?|weetjes?)\b/i],
 ];
+// Kopjes voor keukengerei. "Dit heb je nodig" na een ingrediëntenlijst betekent keukengerei.
+const EQUIPMENT_RE = /^(keukengerei|keukenspullen|materialen|gereedschap|apparatuur|dit heb je (ook )?nodig|wat heb je (ook )?nodig|je hebt (ook )?nodig|ook nodig|nodig)\b/i;
+// Notitie met het label en de tekst op één regel ("Bereidingstip: laat de kip langer marineren").
+const INLINE_NOTE_RE = /^(achtergrond(info)?|bereidingstips?|kooktips?|tip|weetje|wist je dat|bewaartip|serveertip|variatietip)\s*:\s*\S/i;
 
 // Kopwoorden die ook met OCR-foutjes ("lngrediënten", "Bereidlng") nog herkend worden.
 const FUZZY_HEADERS = [
@@ -410,10 +414,13 @@ function joinWrapped(lines, kind) {
 function splitNumberedSteps(lines) {
   const joined = lines.join('\n');
   if (!/(^|\n)\s*(?:stap\s*)?1\s*[.):]/i.test(joined)) return lines;
+  // Nummers 1, 2, 3... zonder gaten: die nummering klopt, dus niet ook nog op werkwoorden splitsen.
+  const nums = lines.map(l => l.match(NUMBERED_RE)).filter(Boolean).map(m => Number(m[1]));
+  const trusted = nums.length >= 3 && nums.every((n, i) => n === i + 1);
   const out = [];
   for (const l of lines) {
     // Een nieuwe zin met een werkwoord vooraan is ook een nieuwe stap (stapnummer weggevallen bij het lezen).
-    if (NUMBERED_RE.test(l) || /:\s*$/.test(l) || !out.length || (/^[A-Z]/.test(l) && STEP_VERB_RE.test(l))) out.push(l);
+    if (NUMBERED_RE.test(l) || /:\s*$/.test(l) || !out.length || (!trusted && /^[A-Z]/.test(l) && STEP_VERB_RE.test(l))) out.push(l);
     else out[out.length - 1] += ' ' + l;
   }
   return out;
@@ -455,6 +462,13 @@ function extractMeta(lines, r) {
     const l = line.toLowerCase();
     let used = false;
     let m;
+    // "(Op basis van 4 personen)" onder de ingrediëntenkop, "445 kcal", of alleen "hoofdgerecht".
+    if (l.length < 45 && (m = l.match(/^\(?\s*(?:op basis van|voor)\s+(\d+)\s+(?:personen|porties)\s*\)?$/))) {
+      if (!r.servings) r.servings = Number(m[1]);
+      continue;
+    }
+    if (/^\d+\s*(kcal|calorie[eë]n|kj)$/.test(l)) continue;
+    if (!r.category && /^(ontbijt|brunch|lunch|voorgerecht|hoofdgerecht|bijgerecht|nagerecht|dessert|soep|salade|snack|tussendoortje|borrelhapje|bakken|gebak)$/.test(l)) { r.category = mapCategory(l); continue; }
     if (!r.servings && (m = l.match(/(?:^|\b)(?:voor|serves|porties?|aantal\s*personen|personen|yield|makes|opbrengst)\s*:?\s*(\d+)(?:\s*(?:-|–|à|tot)\s*\d+)?\s*([a-z]+)?/)) && l.length < 60) {
       r.servings = Number(m[1]);
       const unit = (m[2] || '').replace(/^(pers|persons?|people|servings?|porties?)$/, 'personen');
@@ -562,11 +576,16 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
   if (!r.ovenTemp) extractMeta(ovenLines, r);
 
   // Indelen in secties.
-  const sections = { pre: [], ingredients: [], steps: [], variations: [], notes: [] };
+  const sections = { pre: [], ingredients: [], steps: [], variations: [], notes: [], equipment: [] };
   let current = 'pre';
   let sawHeader = false;
   for (const line of lines) {
     if (!line) { sections[current].push(''); continue; }
+    if (INLINE_NOTE_RE.test(line) && sawHeader) { current = 'notes'; sections.notes.push(line); continue; }
+    // Keukengerei na de ingrediënten.
+    if (sawHeader && sections.ingredients.filter(Boolean).length && line.length < 40 && EQUIPMENT_RE.test(line.replace(/[\s:.]+$/, ''))) { current = 'equipment'; continue; }
+    // Een los kort woord (zoals "staafmixer") tussen de notities hoort bij het keukengerei.
+    if (current === 'notes' && sections.equipment.length && line.length < 30 && /^[a-zà-ÿ]/.test(line) && !/[.,]$/.test(line) && /[.!?]$/.test(sections.notes.filter(Boolean).slice(-1)[0] || '')) { sections.equipment.push(line); continue; }
     const sec = sectionOf(line);
     // Een tweede ingrediëntenlijst na de bereiding hoort bij het volgende recept: daar stoppen.
     if (sec && sec.name === 'ingredients' && sections.steps.filter(Boolean).length && sections.ingredients.filter(Boolean).length) {
@@ -656,7 +675,22 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
   }
   r.variations = joinWrapped(sections.variations.filter(Boolean), 'steps').join('\n');
   r.notes = joinWrapped(sections.notes.filter(Boolean), 'steps').join('\n');
+  const gear = sections.equipment.map(l => l.replace(BULLET_RE, '').trim()).filter(l => l && l.length < 50);
+  if (gear.length) r.notes = [r.notes, 'Keukengerei: ' + gear.join(', ')].filter(Boolean).join('\n');
 
+  // Alleen een bereidingstijd bekend? Marineren, rijzen of rusten uit de stappen is wachttijd.
+  if (r._active && !r._wait && !r._totalTime) {
+    let w = 0;
+    for (const st of r.steps) {
+      const re = /(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|à|tot)\s*(\d+))?\s*(uur|u\.?|minuten|min\.?)\s+(?:\S+\s+){0,4}?(marineren|rijzen|rusten|laten staan|staan|afkoelen|opstijven|weken|trekken)\b/gi;
+      let mm;
+      while ((mm = re.exec(st))) {
+        const n = Number((mm[2] || mm[1]).replace(',', '.'));
+        w += /^u/i.test(mm[3]) ? n * 60 : n;
+      }
+    }
+    if (w && w < r._active) { r._wait = w; r._active -= w; }
+  }
   if (r._active) r.prepTime = r._active;
   if (r._wait) r.waitTime = r._wait;
   if (r._totalTime) {
