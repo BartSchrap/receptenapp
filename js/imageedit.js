@@ -1,3 +1,4 @@
+import { ensureDecodable } from './util.js';
 // Eenvoudige fotobewerker: bijsnijden, een kwartslag draaien en scheve foto's rechtzetten.
 // Gebruik: const file = await editImage(fileOfDataUrl); geeft null terug bij annuleren.
 
@@ -7,6 +8,7 @@ const MIN_CROP = 0.05;   // kleinste uitsnede (als deel van de breedte/hoogte)
 async function loadSource(input) {
   let blob = input;
   if (typeof input === 'string') blob = await (await fetch(input)).blob();
+  else blob = await ensureDecodable(blob);
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(blob));
   const scale = Math.min(1, MAX_SOURCE / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');

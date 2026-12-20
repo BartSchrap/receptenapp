@@ -120,9 +120,34 @@ export function formatClock(sec) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+// ---------- HEIC (iPhone-foto's) ----------
+// Safari opent HEIC zelf; Firefox en Chrome niet. Dan zetten we de foto eerst om naar JPEG.
+
+async function looksLikeHeic(file) {
+  if (!file || typeof file.slice !== 'function') return false;
+  if (/image\/hei[cf]/i.test(file.type || '') || /\.(heic|heif)$/i.test(file.name || '')) return true;
+  try {
+    const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const brand = String.fromCharCode(...head.slice(4, 12));
+    return /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/.test(brand);
+  } catch (e) { return false; }
+}
+
+export async function ensureDecodable(file) {
+  if (!(await looksLikeHeic(file))) return file;
+  // Kan de browser het zelf openen (Safari), dan niets doen.
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (bmp) { bmp.close && bmp.close(); return file; }
+  const { heicTo } = await import(new URL('../vendor/heic/heic-to.js', import.meta.url).href);
+  const jpeg = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 });
+  const name = (file.name || 'foto').replace(/\.(heic|heif)$/i, '') + '.jpg';
+  return new File([jpeg], name, { type: 'image/jpeg' });
+}
+
 // ---------- Foto verkleinen ----------
 
-export function resizeImage(file, maxSize = 1600, quality = 0.82) {
+export async function resizeImage(file, maxSize = 1600, quality = 0.82) {
+  if (file && typeof file !== 'string') file = await ensureDecodable(file);
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
