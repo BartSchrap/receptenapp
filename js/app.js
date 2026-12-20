@@ -12,6 +12,7 @@ import { getSettings, saveSettings } from './importers.js';
 import { AI_MODELS, aiTestKey } from './ai.js';
 import { editImage } from './imageedit.js';
 import { isGeneratedDescription } from './parse.js';
+import * as cloud from './cloud.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
   'Nagerecht', 'Gebak', 'Brood', 'Snack', 'Saus', 'Drank'];
@@ -638,9 +639,10 @@ async function renderSettings() {
   app.innerHTML = `
     ${header('Instellingen en back-up', { back: '#/' })}
     <div class="page settings">
+      <section id="account"></section>
       <section>
         <h2>Back-up</h2>
-        <p>Je recepten staan alleen op dit apparaat. Maak regelmatig een back-up, bijvoorbeeld naar iCloud Drive of Bestanden.</p>
+        <p>${cloud.isLoggedIn() ? 'Je recepten staan op dit apparaat en in je account. Een eigen back-up blijft verstandig' : 'Je recepten staan alleen op dit apparaat. Maak regelmatig een back-up'}, bijvoorbeeld naar iCloud Drive of Bestanden.</p>
         <p class="muted">${all.length} recepten${usage ? `, ${usage}` : ''}. ${lastBackup ? `Laatste back-up: ${new Date(lastBackup).toLocaleString('nl-NL')}.` : 'Nog geen back-up gemaakt.'}</p>
         <p><button class="btn primary" id="export">Back-up downloaden</button></p>
         <h3>Back-up terugzetten</h3>
@@ -682,6 +684,8 @@ async function renderSettings() {
       </section>
       <p class="muted">Receptenapp versie ${esc(window.APP_VERSION || '')}. Nieuwe versies komen vanzelf binnen; sluit de app en open hem opnieuw als je een update mist.</p>
     </div>`;
+
+  renderAccount(app.querySelector('#account'));
 
   app.querySelector('#export').onclick = async () => {
     const data = { app: 'receptenapp', version: 1, exportedAt: new Date().toISOString(), recipes: await db.getAllRecipes() };
@@ -763,6 +767,90 @@ async function renderSettings() {
     location.hash = '#/';
   };
 }
+
+// ---------- Account en synchronisatie ----------
+
+let loginEmail = '';
+let codeSent = false;
+
+function renderAccount(el) {
+  if (!el || !el.isConnected) return;
+  const st = cloud.status();
+  if (!st.loggedIn) {
+    el.innerHTML = `
+      <h2>Account en synchronisatie</h2>
+      <p>Log in om je recepten veilig in de cloud te bewaren en ze op al je apparaten te hebben. Je recepten blijven privé. Inloggen gaat met een code die je per e-mail krijgt, zonder wachtwoord.</p>
+      <label class="full">E-mailadres<input id="login-email" type="email" autocomplete="email" inputmode="email" value="${esc(loginEmail)}" placeholder="naam@voorbeeld.nl"></label>
+      ${codeSent ? `<label class="full">Code uit de e-mail<input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label>` : ''}
+      <p class="actions">
+        ${codeSent ? '<button class="btn primary" id="login-verify">Inloggen</button> <button class="btn" id="login-send">Nieuwe code sturen</button>' : '<button class="btn primary" id="login-send">Stuur inlogcode</button>'}
+        <span id="login-status" class="muted"></span>
+      </p>`;
+    const out = el.querySelector('#login-status');
+    el.querySelector('#login-send').onclick = async () => {
+      loginEmail = el.querySelector('#login-email').value.trim();
+      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) { out.textContent = 'Vul een geldig e-mailadres in.'; return; }
+      out.textContent = 'Versturen…';
+      try {
+        await cloud.sendLoginCode(loginEmail);
+        codeSent = true;
+        renderAccount(el);
+        el.querySelector('#login-status').textContent = 'Code verstuurd. Kijk in je mail (ook bij ongewenst).';
+        el.querySelector('#login-code').focus();
+      } catch (e) { out.textContent = 'Versturen mislukt: ' + e.message; }
+    };
+    const verify = el.querySelector('#login-verify');
+    if (verify) {
+      const codeInput = el.querySelector('#login-code');
+      const doVerify = async () => {
+        loginEmail = el.querySelector('#login-email').value.trim();
+        const code = codeInput.value.trim();
+        if (!code) { out.textContent = 'Vul de code uit de e-mail in.'; return; }
+        out.textContent = 'Inloggen…';
+        try {
+          await cloud.verifyLoginCode(loginEmail, code);
+          codeSent = false;
+          toast('Ingelogd');
+          renderAccount(el);
+          cloud.syncNow().catch(() => {});
+        } catch (e) { out.textContent = e.message; }
+      };
+      verify.onclick = doVerify;
+      codeInput.onkeydown = e => { if (e.key === 'Enter') doVerify(); };
+    }
+    return;
+  }
+  const when = st.lastSync ? new Date(st.lastSync).toLocaleString('nl-NL', { dateStyle: 'short', timeStyle: 'short' }) : 'nog niet';
+  el.innerHTML = `
+    <h2>Account en synchronisatie</h2>
+    <p>Ingelogd als <strong>${esc(st.email)}</strong>. Je recepten worden automatisch bijgewerkt op al je apparaten waarop je bent ingelogd.</p>
+    <p class="muted">${st.syncing ? 'Bezig met synchroniseren…' : `Laatst gesynchroniseerd: ${esc(when)}.`}${st.pending ? ` Nog ${st.pending} wijziging${st.pending === 1 ? '' : 'en'} te versturen.` : ''}</p>
+    ${st.error ? `<p class="error">${esc(st.error)}</p>` : ''}
+    ${st.localOnly ? `<p>${st.localOnly} recept${st.localOnly === 1 ? ' staat' : 'en staan'} alleen op dit apparaat en nog niet in je account.</p><p><button class="btn primary" id="upload-local">Toevoegen aan mijn account</button></p>` : ''}
+    <p class="actions"><button class="btn" id="sync-now" ${st.syncing ? 'disabled' : ''}>Nu synchroniseren</button> <button class="btn link" id="logout">Uitloggen</button></p>`;
+  el.querySelector('#sync-now').onclick = () => cloud.syncNow().catch(() => {});
+  const up = el.querySelector('#upload-local');
+  if (up) up.onclick = () => cloud.uploadLocalOnly().catch(() => {});
+  el.querySelector('#logout').onclick = async () => {
+    if (!await confirmDialog('Uitloggen? Je recepten blijven op dit apparaat staan, maar worden niet meer gesynchroniseerd.', { ok: 'Uitloggen' })) return;
+    await cloud.logout();
+    toast('Uitgelogd');
+  };
+}
+
+window.addEventListener('sync-status', () => renderAccount(document.getElementById('account')));
+
+window.addEventListener('recipes-synced', () => {
+  invalidate();
+  const h = location.hash.replace(/^#/, '');
+  if (!h || h === '/') route();
+});
+
+window.addEventListener('sync-local-recipes', async e => {
+  const n = e.detail.count;
+  const ok = await confirmDialog(`Er staan ${n} recept${n === 1 ? '' : 'en'} op dit apparaat die nog niet in je account staan. Wil je ze toevoegen? Ze blijven privé.`, { ok: 'Toevoegen', cancel: 'Later' });
+  if (ok) { await cloud.uploadLocalOnly().catch(() => {}); toast('Recepten worden toegevoegd'); }
+});
 
 // ---------- Start ----------
 

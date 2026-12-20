@@ -43,6 +43,11 @@ function reqToPromise(req) {
   });
 }
 
+// Wijzigingen doorgeven aan de synchronisatie (cloud.js), zonder dat db.js die hoeft te kennen.
+const listeners = new Set();
+export function onLocalChange(fn) { listeners.add(fn); }
+function notify(kind, ids) { for (const fn of listeners) { try { fn(kind, ids); } catch (e) { console.error(e); } } }
+
 export function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return 'r-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -64,19 +69,28 @@ export function saveRecipe(recipe) {
   if (!r.id) r.id = newId();
   if (!r.createdAt) r.createdAt = now;
   r.updatedAt = now;
-  return tx('readwrite', store => { store.put(r); return r; });
+  return tx('readwrite', store => { store.put(r); return r; }).then(res => { notify('save', [r.id]); return res; });
 }
 
 // Bijwerken zonder updatedAt te wijzigen (bijv. favoriet of 'laatst gekookt').
 export function patchRecipe(recipe) {
-  return tx('readwrite', store => { store.put(recipe); return recipe; });
+  return tx('readwrite', store => { store.put(recipe); return recipe; }).then(res => { notify('save', [recipe.id]); return res; });
 }
 
 export function deleteRecipe(id) {
+  return tx('readwrite', store => { store.delete(id); }).then(() => notify('delete', [id]));
+}
+
+// Voor de synchronisatie: schrijven en verwijderen zonder dat het als lokale wijziging telt.
+export function putSilently(recipe) {
+  return tx('readwrite', store => { store.put(recipe); return recipe; });
+}
+export function deleteSilently(id) {
   return tx('readwrite', store => { store.delete(id); });
 }
 
 export function importRecipes(list, { overwrite = true } = {}) {
+  const ids = [];
   return tx('readwrite', async store => {
     let count = 0;
     for (const r of list) {
@@ -88,10 +102,11 @@ export function importRecipes(list, { overwrite = true } = {}) {
         if (existing) continue;
       }
       store.put(rec);
+      ids.push(rec.id);
       count++;
     }
     return count;
-  });
+  }).then(n => { notify('save', ids); return n; });
 }
 
 export async function requestPersistentStorage() {
