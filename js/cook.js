@@ -2,6 +2,7 @@
 import { esc, findDurations, formatNum } from './util.js';
 import { renderIngredientList, stepItems } from './render.js';
 import { addTimer, openTimerDialog } from './timers.js';
+import { confirmDialog } from './dialog.js';
 
 let wakeLock = null;
 let active = false;
@@ -213,8 +214,9 @@ export function renderCookMode(app, r, { onDone }) {
     else if (a === 'prev') go(-1);
     else if (a === 'next') go(1);
     else if (a === 'reset') {
-      if (!confirm('Alle vinkjes wissen en opnieuw beginnen?')) return;
-      st.checked.clear(); st.done.clear(); st.current = 0; draw();
+      confirmDialog('Alle vinkjes wissen en opnieuw beginnen?', { ok: 'Opnieuw beginnen' }).then(yes => {
+        if (yes) { st.checked.clear(); st.done.clear(); st.current = 0; draw(); }
+      });
     }
     else if (a === 'finish') {
       localStorage.removeItem('cook:' + r.id);
