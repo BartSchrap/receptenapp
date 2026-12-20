@@ -408,5 +408,5 @@ body.no-scroll { overflow: hidden; }
 .bookmark-btn { cursor: grab; }
 
 /* ---------- Beschrijving ---------- */
-.detail .description { line-height: 1.55; margin: 0 0 1rem; max-width: 70ch; }
+.detail .description { line-height: 1.55; margin: 0 0 1rem; }
 .detail .description p { margin: 0 0 .6rem; }
