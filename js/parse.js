@@ -193,6 +193,7 @@ export function recipeFromSchema(node, pageUrl = '') {
     description: oneLine(node.description).slice(0, 600),
     ingredients: [].concat(node.recipeIngredient || node.ingredients || []).map(oneLine).filter(Boolean),
     steps,
+    equipment: [].concat(node.tool || []).map(t => oneLine(typeof t === 'object' ? (t.name || '') : t)).filter(Boolean),
     ovenTemp: oven.ovenTemp || '',
     servings,
     servingsUnit: servingsUnit || 'personen',
@@ -273,13 +274,14 @@ export function htmlToText(doc) {
 // ---------- Vrije tekst (plakken, OCR, documenten) ----------
 
 const SECTION_PATTERNS = [
-  ['ingredients', /^(ingredi[eë]nten(lijst)?|ingredients?|benodigdheden|benodigd|wat heb je nodig|wat je nodig hebt|dit heb je nodig|je hebt nodig|nodig|boodschappen(lijst(je)?)?|zutaten)\b/i],
-  ['steps', /^((voor)?bereiding(swijze|sinstructies)?|kookinstructies|werkwijze|instructies?|instructions?|directions?|method(e)?|aanpak|stappen(plan)?|preparation|zo maak je (het|'t)|zo maak je dit|hoe maak je (het|dit)|aan de slag|bereiden|recept|zubereitung)\b/i],
-  ['variations', /^(tips?|variaties?|variatie|variations?|variant(en)?|serveertips?|tip van de kok)\b/i],
-  ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?|achtergrond(info)?|bereidingstips?|kooktips?|weetjes?)\b/i],
+  ['ingredients', /^(ingredi[eë]nten(lijst)?|ingredients?|benodigdheden|benodigd|wat heb je nodig|wat moet je hebben|wat je nodig hebt|dit heb je nodig|je hebt nodig|nodig|boodschappen(lijst(je)?)?|zutaten)\b/i],
+  ['steps', /^((voor)?bereiding(swijze|sinstructies)?|kookinstructies|werkwijze|instructies?|instructions?|directions?|method(e)?|aanpak|stappen(plan)?|preparation|zo maak je (het|'t)|zo maak je dit|hoe maak je (het|dit)|aan de slag|bereiden|recept|zubereitung|zo doe je (het|dat)|zo bereid je (het|dit)|klaarmaken|en nu koken|aan het fornuis|kookwijze|stap voor stap)\b/i],
+  ['variations', /^(tips?|variaties?|variatie|variations?|variant(en)?|serveertips?|serveersuggesties?|tip van de kok|combinatietips?|wijntips?|wijnadvies|drankadvies|drankje erbij|lekker met|lekker erbij|variëren|varieer|ook lekker)\b/i],
+  ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?|houdbaarheid|invriezen|vooruit (maken|werken)|voorbereiden en bewaren|achtergrond(info)?|bereidingstips?|kooktips?|weetjes?|wist je dat|goed om te weten)\b/i],
+  ['skip', /^(voedingswaarden?( per (portie|persoon|100 ?g(ram)?))?|voedingsinformatie|nutrition( facts)?)$/i],
 ];
 // Kopjes voor keukengerei. "Dit heb je nodig" na een ingrediëntenlijst betekent keukengerei.
-const EQUIPMENT_RE = /^(keukengerei|keukenspullen|materialen|gereedschap|apparatuur|dit heb je (ook )?nodig|wat heb je (ook )?nodig|je hebt (ook )?nodig|ook nodig|nodig)\b/i;
+const EQUIPMENT_RE = /^(keukengerei|keukenspullen|materialen|materiaal|gereedschap|apparatuur|hulpmiddelen|benodigdheden|dit heb je (ook )?nodig|wat heb je (ook )?nodig|je hebt (ook )?nodig|ook nodig|verder nodig|extra nodig|nodig)\b/i;
 // Notitie met het label en de tekst op één regel ("Bereidingstip: laat de kip langer marineren").
 const INLINE_NOTE_RE = /^(achtergrond(info)?|bereidingstips?|kooktips?|tip|weetje|wist je dat|bewaartip|serveertip|variatietip)\s*:\s*\S/i;
 
@@ -468,6 +470,15 @@ function extractMeta(lines, r) {
       continue;
     }
     if (/^\d+\s*(kcal|calorie[eë]n|kj)$/.test(l)) continue;
+    // Voedingswaarden ("eiwit 30 g", "energie: 445 kcal") en knoppen of beoordelingen van een website.
+    if (l.length < 40 && /^(energie|calorie[eë]n|eiwit(ten)?|koolhydraten|waarvan suikers|suikers?|vet|verzadigd vet|vezels|zout|natrium)\s*:?\s*[\d.,]+\s*(g|gram|mg|kcal|kj)?$/.test(l)) continue;
+    if (l.length < 40 && /^(bewaar recept|recept bewaren|print|printen|deel|delen|\d+([.,]\d)?\s*\(\d+\)|\d+\s*(beoordelingen|reviews|keer bewaard|reacties))$/.test(l)) continue;
+    if (l.length < 25 && (m = l.match(/^(vegetarisch|veggie|veganistisch|vegan|plantaardig|glutenvrij|lactosevrij|zuivelvrij|notenvrij|eivrij)$/))) {
+      const d = { vegetarisch: 'Vegetarisch', veggie: 'Vegetarisch', veganistisch: 'Veganistisch', vegan: 'Veganistisch', plantaardig: 'Veganistisch', glutenvrij: 'Glutenvrij', lactosevrij: 'Lactosevrij', zuivelvrij: 'Lactosevrij', notenvrij: 'Notenvrij', eivrij: 'Eivrij' }[m[1]];
+      r.diet = r.diet || [];
+      if (!r.diet.includes(d)) r.diet.push(d);
+      continue;
+    }
     if (!r.category && /^(ontbijt|brunch|lunch|voorgerecht|hoofdgerecht|bijgerecht|nagerecht|dessert|soep|salade|snack|tussendoortje|borrelhapje|bakken|gebak)$/.test(l)) { r.category = mapCategory(l); continue; }
     if (!r.servings && (m = l.match(/(?:^|\b)(?:voor|serves|porties?|aantal\s*personen|personen|yield|makes|opbrengst)\s*:?\s*(\d+)(?:\s*(?:-|–|à|tot)\s*\d+)?\s*([a-z]+)?/)) && l.length < 60) {
       r.servings = Number(m[1]);
@@ -554,7 +565,7 @@ function makeDescription(r) {
 // Zet ruwe tekst (geplakt, uit een foto of document) om naar een recept.
 export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {}) {
   setCustomHeaders(headers);
-  const r = { title: '', description: '', ingredients: [], steps: [], variations: '', notes: '', servings: null, servingsUnit: 'personen', prepTime: null, waitTime: null, category: '', cuisine: '', tags: [], source: '', ovenTemp: '' };
+  const r = { title: '', description: '', ingredients: [], steps: [], equipment: [], diet: [], variations: '', notes: '', servings: null, servingsUnit: 'personen', prepTime: null, waitTime: null, category: '', cuisine: '', tags: [], source: '', ovenTemp: '' };
   let lines = String(text || '')
     .replace(/\r/g, '')
     .split('\n')
@@ -576,14 +587,15 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
   if (!r.ovenTemp) extractMeta(ovenLines, r);
 
   // Indelen in secties.
-  const sections = { pre: [], ingredients: [], steps: [], variations: [], notes: [], equipment: [] };
+  const sections = { pre: [], ingredients: [], steps: [], variations: [], notes: [], equipment: [], skip: [] };
   let current = 'pre';
   let sawHeader = false;
   for (const line of lines) {
     if (!line) { sections[current].push(''); continue; }
     if (INLINE_NOTE_RE.test(line) && sawHeader) { current = 'notes'; sections.notes.push(line); continue; }
     // Keukengerei na de ingrediënten.
-    if (sawHeader && sections.ingredients.filter(Boolean).length && line.length < 40 && EQUIPMENT_RE.test(line.replace(/[\s:.]+$/, ''))) { current = 'equipment'; continue; }
+    const bare = line.replace(/[\s:.]+$/, '');
+    if (line.length < 40 && (/^(keukengerei|keukenspullen|gereedschap|apparatuur|hulpmiddelen)$/i.test(bare) || (sawHeader && sections.ingredients.filter(Boolean).length && EQUIPMENT_RE.test(bare)))) { current = 'equipment'; sawHeader = true; continue; }
     // Een los kort woord (zoals "staafmixer") tussen de notities hoort bij het keukengerei.
     if (current === 'notes' && sections.equipment.length && line.length < 30 && /^[a-zà-ÿ]/.test(line) && !/[.,]$/.test(line) && /[.!?]$/.test(sections.notes.filter(Boolean).slice(-1)[0] || '')) { sections.equipment.push(line); continue; }
     const sec = sectionOf(line);
@@ -607,6 +619,8 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
       }
       current = sec.name;
       sawHeader = true;
+      // "Invriezen", "Wijntip" en dergelijke als kopje bij de notities of tips laten staan.
+      if ((current === 'notes' || current === 'variations') && !/^(notities?|notes?|opmerkingen?|tips?|variaties?|variatie|variations?)$/i.test(bare) && bare.length < 30) sections[current].push(bare.charAt(0).toUpperCase() + bare.slice(1) + ':');
       if (sec.rest && current === 'ingredients') {
         const n = firstNumber(sec.rest);
         if (n && !r.servings) r.servings = n;
@@ -614,6 +628,7 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
       continue;
     }
     // Subkopjes binnen ingrediënten of stappen ("Voor de saus:") behouden.
+    if (current === 'skip') continue;
     sections[current].push(line);
   }
 
@@ -675,8 +690,7 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
   }
   r.variations = joinWrapped(sections.variations.filter(Boolean), 'steps').join('\n');
   r.notes = joinWrapped(sections.notes.filter(Boolean), 'steps').join('\n');
-  const gear = sections.equipment.map(l => l.replace(BULLET_RE, '').trim()).filter(l => l && l.length < 50);
-  if (gear.length) r.notes = [r.notes, 'Keukengerei: ' + gear.join(', ')].filter(Boolean).join('\n');
+  r.equipment = sections.equipment.flatMap(l => l.replace(BULLET_RE, '').split(/\s*[,;]\s*/)).map(l => l.trim().replace(/[.]$/, '')).filter(l => l && l.length < 50);
 
   // Alleen een bereidingstijd bekend? Marineren, rijzen of rusten uit de stappen is wachttijd.
   if (r._active && !r._wait && !r._totalTime) {
