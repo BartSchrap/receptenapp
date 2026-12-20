@@ -232,7 +232,14 @@ export function parseHtml(html, pageUrl = '') {
   const micro = parseMicrodata(doc, pageUrl);
   if (micro) return { recipe: micro, text: '' };
   const ogImage = doc.querySelector('meta[property="og:image"]')?.content || '';
-  return { recipe: null, text: htmlToText(doc), imageUrl: ogImage ? absoluteUrl(ogImage, pageUrl) : '', title: oneLine(doc.querySelector('meta[property="og:title"]')?.content || doc.title) };
+  let text = htmlToText(doc);
+  // Ingekorte samenvatting ("... met …") die meteen voluit herhaald wordt: weg.
+  const tl = text.split('\n');
+  text = tl.filter((l, i) => !(/(…|\.\.\.)$/.test(l) && l.length > 60 && (tl[i + 1] || '').startsWith(l.replace(/\s*(…|\.\.\.)$/, '')))).join('\n');
+  // Paginatitel (h1) bovenaan, als die buiten het artikel stond.
+  const h1 = oneLine(doc.querySelector('h1')?.textContent || '');
+  if (h1 && h1.length < 90 && !text.slice(0, 300).includes(h1)) text = h1 + '\n\n' + text;
+  return { recipe: null, text, imageUrl: ogImage ? absoluteUrl(ogImage, pageUrl) : '', title: oneLine(doc.querySelector('meta[property="og:title"]')?.content || doc.title) };
 }
 
 function parseMicrodata(doc, pageUrl) {
@@ -274,8 +281,8 @@ export function htmlToText(doc) {
 // ---------- Vrije tekst (plakken, OCR, documenten) ----------
 
 const SECTION_PATTERNS = [
-  ['ingredients', /^(ingredi[eë]nten(lijst)?|ingredients?|benodigdheden|benodigd|wat heb je nodig|wat moet je hebben|wat je nodig hebt|dit heb je nodig|je hebt nodig|nodig|boodschappen(lijst(je)?)?|zutaten)\b/i],
-  ['steps', /^((voor)?bereiding(swijze|sinstructies)?|kookinstructies|werkwijze|instructies?|instructions?|directions?|method(e)?|aanpak|stappen(plan)?|preparation|zo maak je (het|'t)|zo maak je dit|hoe maak je (het|dit)|aan de slag|bereiden|recept|zubereitung|zo doe je (het|dat)|zo bereid je (het|dit)|klaarmaken|en nu koken|aan het fornuis|kookwijze|stap voor stap)\b/i],
+  ['ingredients', /^(ingredi[eë]nten(lijst)?|ingredients?|benodigdheden|benodigd|wat heb je nodig|wat moet je hebben|wat je nodig hebt|wat (je|we) nodig hebben|dit heb je nodig|je hebt nodig|nodig|boodschappen(lijst(je)?)?|zutaten)\b/i],
+  ['steps', /^((voor)?bereiding(swijze|sinstructies)?|kookinstructies|werkwijze|instructies?|instructions?|directions?|method(e)?|aanpak|stappen(plan)?|preparation|zo maak je (het|'t)|zo maak je dit|hoe maak je (het|dit)|aan de slag|bereiden|recept|zubereitung|zo doe je (het|dat)|zo bereid je (het|dit)|wat (je|we) gaan doen|wat je gaat doen|zo ga je (te werk|aan de slag)|zo pak je het aan|klaarmaken|en nu koken|aan het fornuis|kookwijze|stap voor stap)\b/i],
   ['variations', /^(tips?|variaties?|variatie|variations?|variant(en)?|serveertips?|serveersuggesties?|tip van de kok|combinatietips?|wijntips?|wijnadvies|drankadvies|drankje erbij|lekker met|lekker erbij|variëren|varieer|ook lekker)\b/i],
   ['notes', /^(notities?|notes?|opmerkingen?|bewaren|bewaartips?|houdbaarheid|invriezen|vooruit (maken|werken)|voorbereiden en bewaren|achtergrond(info)?|bereidingstips?|kooktips?|weetjes?|wist je dat|goed om te weten)\b/i],
   ['skip', /^(voedingswaarden?( per (portie|persoon|100 ?g(ram)?))?|voedingsinformatie|nutrition( facts)?)$/i],
@@ -367,9 +374,9 @@ function sectionOf(line) {
 }
 
 const UNIT_WORDS = 'g|gr|gram|kg|kilo|mg|ml|cl|dl|l|liter|el|tl|eetlepels?|theelepels?|eetl|theel|kopjes?|kop|cups?|tbsp|tsp|tablespoons?|teaspoons?|oz|lb|snufje|snuf|scheutje|scheut|takje|takjes|teentjes?|tenen|teen|stuks?|st|blik|blikje|blikken|pakje|pakken|pak|zakje|zak|bosje|bos|handvol|plakjes?|plakken|sneetjes?|bol|bollen|stengels?|blaadjes?|potje|pot|beker|bekertje|glas|mespunt|druppels?|knoflookteentjes?';
-const QTY_START_RE = new RegExp(`^\\s*(?:[-•*·▪●○]\\s*)?(?:\\d+(?:[.,/]\\d+)?|[½¼¾⅓⅔⅛]|een|één|twee|drie|vier|vijf|zes|half|halve|paar|enkele)\\s*(?:-|–|à|tot)?\\s*\\d*\\s*(?:${UNIT_WORDS})?\\b`, 'i');
+const QTY_START_RE = new RegExp(`^\\s*(?:[-–—•*·▪●○]\\s*)?(?:\\d+(?:[.,/]\\d+)?|[½¼¾⅓⅔⅛]|een|één|twee|drie|vier|vijf|zes|half|halve|paar|enkele)\\s*(?:-|–|à|tot)?\\s*\\d*\\s*(?:${UNIT_WORDS})?\\b`, 'i');
 const UNIT_ONLY_RE = new RegExp(`^\\s*(?:${UNIT_WORDS})\\b`, 'i');
-const BULLET_RE = /^\s*(?:[-•*·▪●○◦«»°+>✓✔■□]|[eo](?=\s+\S)|[.,:;](?=\s+\S))\s*(?=\S)/;
+const BULLET_RE = /^\s*(?:[-–—•*·▪●○◦«»°+>✓✔■□]|[eo](?=\s+\S)|[.,:;](?=\s+\S))\s*(?=\S)/;
 const NUMBERED_RE = /^\s*(?:stap|step)?\s*(\d{1,2})\s*[.):](?:\s+\S|(?=[A-Za-zÀ-ÿ]))/i;
 
 // Gebiedende wijs waarmee bereidingsstappen meestal beginnen.
@@ -484,7 +491,7 @@ function extractMeta(lines, r) {
       r.servings = Number(m[1]);
       const unit = (m[2] || '').replace(/^(pers|persons?|people|servings?|porties?)$/, 'personen');
       r.servingsUnit = unit && !/^(min|minuten|uur)$/.test(unit) ? unit : 'personen';
-      used = l.length < 40;
+      used = l.length < 40 && !sectionOf(line);
     } else if (!r.servings && (m = l.match(/^(\d+)\s*(personen|porties|pers\.?|stuks|servings)\b/)) && l.length < 40) {
       r.servings = Number(m[1]);
       r.servingsUnit = /stuks/.test(m[2]) ? 'stuks' : 'personen';
@@ -563,6 +570,26 @@ function makeDescription(r) {
 }
 
 // Zet ruwe tekst (geplakt, uit een foto of document) om naar een recept.
+// Onder een recept op een website volgen knoppen, links naar sociale media, categorieën en andere recepten.
+// Daar stoppen; categorieën en tags wel overnemen.
+const TAIL_RE = /^(bewaar (dit|het) recept( op| in)?|wil je dit recept (opslaan|bewaren)|pin (dit|het) recept|volg .{0,40}\b(ook )?op (facebook|instagram|pinterest|youtube|tiktok)|deel (dit recept|met anderen)|delen met anderen|ook heerlijk voor jou|ook lekker voor jou|gerelateerde (recepten|berichten)|meer (van dit|recepten)|bekijk ook|heb je een vraag over dit recept|laat een reactie achter|reacties \(\d+\)|\d+ reacties|plaats een reactie|schrijf een reactie|abonneer je|meld je aan voor)/i;
+function trimWebsiteTail(lines, r) {
+  const cut = lines.findIndex((l, i) => i > 3 && TAIL_RE.test(l));
+  if (cut < 0) return lines;
+  const tail = lines.slice(cut);
+  for (let i = 0; i < tail.length; i++) {
+    const m = tail[i].match(/^(categorie[eë]n|categorie|tags|trefwoorden)\s*:?\s*(.*)$/i);
+    if (!m) continue;
+    const list = (m[2] || tail[i + 1] || '').split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+    if (/^tag|^tref/i.test(m[1])) { if (!r.tags.length) r.tags = list.map(t => t.toLowerCase()).filter(t => t !== 'recept' && t.length < 30).slice(0, 10); }
+    else if (!r.category) {
+      const names = list.map(c => mapCategory(c.replace(/\s*recepten$/i, '')));
+      r.category = ['Hoofdgerecht', 'Voorgerecht', 'Nagerecht', 'Bijgerecht', 'Soep', 'Salade', 'Ontbijt', 'Lunch', 'Gebak', 'Brood', 'Snack', 'Saus'].find(c => names.includes(c)) || '';
+    }
+  }
+  return lines.slice(0, cut);
+}
+
 export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {}) {
   setCustomHeaders(headers);
   const r = { title: '', description: '', ingredients: [], steps: [], equipment: [], diet: [], variations: '', notes: '', servings: null, servingsUnit: 'personen', prepTime: null, waitTime: null, category: '', cuisine: '', tags: [], source: '', ovenTemp: '' };
@@ -572,6 +599,7 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
     .map(l => l.replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/^#+\s*/, '').replace(/\*\*/g, '').trim());
   // Paginanummers en losse tekens van OCR weg.
   lines = lines.filter(l => !/^(\d{1,3}|[|_=~.\-•]+)$/.test(l));
+  lines = trimWebsiteTail(lines, r);
 
   // Label en waarde die op twee regels terecht zijn gekomen ("Gang" / ": Hoofdgerecht") weer samenvoegen.
   const LABEL_RE = /^(gang|categorie|soort( gerecht)?|aantal personen|personen|porties|bereidingstijd|voorbereidingstijd|kooktijd|wachtt?ijd|oventijd|baktijd|stooftijd|totale tijd|keuken|bron)\s*:?$/i;
