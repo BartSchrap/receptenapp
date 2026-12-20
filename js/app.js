@@ -5,6 +5,7 @@ import {
 } from './util.js';
 import { renderCookMode, leaveCookMode } from './cook.js';
 import { renderIngredientList, stepItems } from './render.js';
+import { confirmDialog } from './dialog.js';
 import { SAMPLE_RECIPES } from './sample.js';
 import { renderImport, takeImportDraft } from './import.js';
 import { getSettings, saveSettings } from './importers.js';
@@ -312,11 +313,11 @@ async function renderDetail(id) {
   app.innerHTML = `
     ${header(r.title, { back: '#/', actions: `
       <button class="icon-btn fav ${r.favorite ? 'on' : ''}" id="fav" aria-pressed="${!!r.favorite}" aria-label="Favoriet">♥</button>
+      <button class="icon-btn trash" id="delete-top" aria-label="Recept verwijderen" title="Recept verwijderen">🗑</button>
       <a class="btn" href="#/bewerk/${encodeURIComponent(r.id)}">Wijzigen</a>
       <a class="btn primary" href="#/koken/${encodeURIComponent(r.id)}">Kookmodus</a>` })}
     <article class="page detail">
       ${r.photo ? `<img class="hero" src="${r.photo}" alt="${esc(r.title)}">` : ''}
-      ${r.description ? `<p class="lead">${esc(r.description)}</p>` : ''}
       ${r.rating ? `<p>${stars(r.rating)}</p>` : ''}
       <dl class="meta">${meta.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
       ${(r.diet || []).length || (r.tags || []).length ? `<div class="chips">
@@ -371,13 +372,18 @@ async function renderDetail(id) {
     e.currentTarget.setAttribute('aria-pressed', String(r.favorite));
     toast(r.favorite ? 'Toegevoegd aan favorieten' : 'Uit favorieten gehaald');
   };
-  app.querySelector('#delete').onclick = async () => {
-    if (!confirm(`"${r.title}" definitief verwijderen?`)) return;
-    await db.deleteRecipe(r.id);
-    invalidate();
-    toast('Recept verwijderd');
-    location.hash = '#/';
-  };
+  const del = () => deleteWithConfirm(r);
+  app.querySelector('#delete').onclick = del;
+  app.querySelector('#delete-top').onclick = del;
+}
+
+async function deleteWithConfirm(r) {
+  if (!await confirmDialog(`"${r.title}" definitief verwijderen? Dit kan niet ongedaan worden gemaakt.`, { ok: 'Verwijderen', danger: true })) return;
+  await db.deleteRecipe(r.id);
+  localStorage.removeItem('cook:' + r.id);
+  invalidate();
+  toast('Recept verwijderd');
+  location.hash = '#/';
 }
 
 // ---------- Toevoegen en wijzigen ----------
@@ -411,8 +417,6 @@ async function renderEdit(id, draft = null) {
           <button type="button" class="btn link" id="photo-remove" ${photo ? '' : 'hidden'}>Foto verwijderen</button>
         </div>
       </div>
-
-      <label class="full">Korte beschrijving<textarea name="description" rows="2" placeholder="Waar gaat dit recept over?">${esc(r.description)}</textarea></label>
 
       <label>Categorie<input name="category" list="dl-cat" value="${esc(r.category)}" placeholder="Bijv. Hoofdgerecht"></label>
       <label>Keuken<input name="cuisine" list="dl-cui" value="${esc(r.cuisine)}" placeholder="Bijv. Italiaans"></label>
@@ -464,6 +468,7 @@ async function renderEdit(id, draft = null) {
       <div class="full form-actions">
         <button class="btn primary big" type="submit">Opslaan</button>
         <a class="btn" href="${existing ? `#/recept/${encodeURIComponent(r.id)}` : '#/'}" id="cancel">Annuleren</a>
+        ${existing ? '<button type="button" class="btn danger push-right" id="delete-edit">Recept verwijderen</button>' : ''}
       </div>
     </form>`;
 
@@ -527,9 +532,14 @@ async function renderEdit(id, draft = null) {
     dirty = true;
   };
 
-  app.querySelector('#cancel').onclick = e => {
-    if (dirty && !confirm('Wijzigingen niet opslaan?')) e.preventDefault();
+  app.querySelector('#cancel').onclick = async e => {
+    if (!dirty) return;
+    e.preventDefault();
+    const href = e.currentTarget.getAttribute('href');
+    if (await confirmDialog('Je wijzigingen zijn nog niet opgeslagen. Weggooien?', { ok: 'Weggooien', cancel: 'Verder bewerken', danger: true })) location.hash = href;
   };
+  const delEdit = app.querySelector('#delete-edit');
+  if (delEdit) delEdit.onclick = () => deleteWithConfirm(r);
 
   form.onsubmit = async e => {
     e.preventDefault();
@@ -539,7 +549,6 @@ async function renderEdit(id, draft = null) {
       ...r,
       title: fd.get('title').trim(),
       photo,
-      description: fd.get('description').trim(),
       category: fd.get('category').trim(),
       cuisine: fd.get('cuisine').trim(),
       tags: [...new Set(splitTags(fd.get('tags')))],
@@ -721,8 +730,8 @@ async function renderSettings() {
 
   app.querySelector('#wipe').onclick = async () => {
     if (!all.length) return;
-    if (!confirm(`Weet je het zeker? Alle ${all.length} recepten worden verwijderd. Maak eerst een back-up.`)) return;
-    if (!confirm('Echt alles verwijderen? Dit kan niet ongedaan worden gemaakt.')) return;
+    if (!await confirmDialog(`Weet je het zeker? Alle ${all.length} recepten worden verwijderd. Maak eerst een back-up.`, { ok: 'Doorgaan', danger: true })) return;
+    if (!await confirmDialog('Echt alles verwijderen? Dit kan niet ongedaan worden gemaakt.', { ok: 'Alles verwijderen', danger: true })) return;
     for (const r of all) await db.deleteRecipe(r.id);
     invalidate();
     toast('Alle recepten verwijderd');

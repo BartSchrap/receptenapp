@@ -380,3 +380,11 @@ body.no-scroll { overflow: hidden; }
 
 .app-version { text-align: center; margin: 32px 0 8px; font-size: .8rem; }
 .app-version a { color: var(--muted); text-decoration: none; }
+
+/* ---------- Bevestigen ---------- */
+.dialog.confirm { width: min(440px, 100%); }
+.confirm-msg { font-size: 1.1rem; margin: 0 0 20px; }
+.confirm-btns { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.btn.danger-fill { background: var(--danger); border-color: var(--danger); color: #fff; }
+.icon-btn.trash { color: var(--danger); font-size: 1.1rem; }
+.form-actions .push-right { margin-left: auto; }
