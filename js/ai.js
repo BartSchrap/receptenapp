@@ -21,7 +21,7 @@ const SCHEMA = {
   properties: {
     found: { type: 'boolean', description: 'false als er geen recept in de invoer staat' },
     title: { type: 'string' },
-    description: { type: 'string', description: 'De inleidende tekst of beschrijving uit de bron, volledig en letterlijk, alinea'\''s gescheiden door een nieuwe regel; leeg als die er niet is. Zelf niets verzinnen.' },
+    description: { type: 'string', description: 'De inleidende tekst of beschrijving uit de bron, volledig en letterlijk, alinea\'s gescheiden door een nieuwe regel; leeg als die er niet is. Zelf niets verzinnen.' },
     servings: { type: 'integer', description: 'Aantal porties, 0 als onbekend' },
     servingsUnit: { type: 'string', description: 'Meestal "personen", of bijv. "stuks"' },
     prepTime: { type: 'integer', description: 'Actieve bereidingstijd in minuten, 0 als onbekend' },
