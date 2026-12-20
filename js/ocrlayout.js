@@ -95,14 +95,59 @@ function xyCut(segs, mh, depth = 0) {
   return [[...segs].sort((a, b) => (Math.abs(a.y0 - b.y0) < mh * 0.5 ? a.x0 - b.x0 : a.y0 - b.y0))];
 }
 
-export function layoutText(data) {
-  const lines = [];
-  for (const block of data.blocks || []) {
-    for (const para of block.paragraphs || []) {
-      for (const line of para.lines || []) lines.push(line);
+// Zet tekstregels van PaddleOCR (tekst + kader + zekerheid 0..1) om naar stukken zoals lineSegments ze maakt.
+const NON_LATIN_RE = /[\u0370-\u03ff\u0400-\u052f\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/g;
+const STEP_NO_RE = /^\d{1,2}\s*[.):]?$/;
+
+function paddleSegments(items) {
+  const segs = items.map(it => {
+    const b = it.box || {};
+    // Het model kent ook Chinese en andere tekens; in Nederlandse recepten zijn dat altijd leesfouten.
+    const text = String(it.text || '').replace(NON_LATIN_RE, ' ').replace(/\s+/g, ' ').trim();
+    const h = b.height || 0;
+    // Lettergrootte: bij PaddleOCR zegt de kaderhoogte weinig (er zit marge omheen), de breedte per teken wel.
+    const size = (b.width || 0) / Math.max(4, text.replace(/\s/g, '').length);
+    return { x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + h, text, conf: (it.confidence || 0) * 100, h, size };
+  });
+  // Losse stapnummers ("2.") aan de tekst rechts ernaast plakken, anders vallen ze weg of komen ze in een eigen kolom.
+  for (const n of segs) {
+    if (!STEP_NO_RE.test(n.text)) continue;
+    let best = null;
+    for (const o of segs) {
+      if (o === n || o.merged || STEP_NO_RE.test(o.text)) continue;
+      const overlap = Math.min(n.y1, o.y1) - Math.max(n.y0, o.y0);
+      const gap = o.x0 - n.x1;
+      if (overlap > Math.min(n.h, o.h) * 0.5 && gap > -n.h && gap < Math.max(n.h, o.h) * 3 && (!best || o.x0 < best.x0)) best = o;
+    }
+    if (best) {
+      best.text = n.text.replace(/\s*[.):]?$/, '.') + ' ' + best.text;
+      best.x0 = Math.min(best.x0, n.x0);
+      n.merged = true;
     }
   }
-  const segs = lines.flatMap(lineSegments);
+  return segs.filter(sg => {
+    if (sg.merged || !sg.text || !isWordLike(sg.text)) return false;
+    const letters = (sg.text.match(/\p{L}/gu) || []).length;
+    if (sg.conf < MIN_SEG_CONF && !(letters >= 4 && sg.conf >= MIN_SEG_CONF - 10)) return false;
+    return letters + (sg.text.match(/\p{N}/gu) || []).length >= 2;
+  });
+}
+
+const LABEL_WORDS = /^(gang|categorie|aantal|personen|porties|bereidingstijd|voorbereiding|voorbereiden|bereiden|kooktijd|wachtt?ijd|oventijd|baktijd|totale?|keuken|bron|tags?|tijd|moeilijkheid)\b/i;
+
+export function layoutText(data) {
+  let segs;
+  if (data.paddle) {
+    segs = paddleSegments(data.paddle);
+  } else {
+    const lines = [];
+    for (const block of data.blocks || []) {
+      for (const para of block.paragraphs || []) {
+        for (const line of para.lines || []) lines.push(line);
+      }
+    }
+    segs = lines.flatMap(lineSegments);
+  }
   if (!segs.length) return '';
   const mh = median(segs.map(s => s.h)) || 12;
   const groups = xyCut(segs, mh);
@@ -117,20 +162,20 @@ export function layoutText(data) {
   const sizes = real.map(s => s.size);
   const ms = median(sizes);
   // Zoek de titel vlak voor de eerste kop "Ingrediënten" of "Bereiding" (daarboven staan vaak menu's).
-  const headerIdx = real.findIndex(seg => /^(ingredi[eë]nten|ingredients|benodigdheden|bereiding|bereidingswijze|werkwijze)\b/i.test(seg.text.trim()));
-  const firstPart = headerIdx > 0 ? real.slice(Math.max(0, headerIdx - 14), headerIdx) : real.slice(0, Math.max(3, Math.ceil(real.length * 0.4)));
+  const headerIdx = real.findIndex(seg => /^(ingr[eé]di\S?nten|ingredients|benodigdheden|bereiding|bereidingswijze|werkwijze)\b/i.test(seg.text.trim()));
+  const firstPart = headerIdx > 0 ? real.slice(Math.max(0, headerIdx - 20), headerIdx) : real.slice(0, Math.max(3, Math.ceil(real.length * 0.4)));
   const titleSize = s2 => s2.size >= ms * 1.15;
   const candidates = firstPart.filter(s2 => titleSize(s2)
     && /[a-zà-ÿ]{3,}/i.test(s2.text)
     && !/(?:[A-Z][a-z]){3,}/.test(s2.text) // stijlvoorbeelden uit Word ("AaBbCc")
-    && s2.conf >= 75
+    && s2.conf >= 60
     && (s2.text.match(/\p{L}/gu) || []).length >= 6
     && s2.text.length <= 70
     && !/^[\d•*·+-]/.test(s2.text)
-    && !/^(gang|categorie|aantal|personen|porties|bereidingstijd|voorbereiding|kooktijd|wachtt?ijd|oventijd|baktijd|totale|keuken|bron|tags?)\b/i.test(s2.text));
+    && !LABEL_WORDS.test(s2.text));
   // Geen grotere tekst gevonden: dan de eerste nette regel voor de kop.
   if (!candidates.length && headerIdx > 0) {
-    const near = real.slice(Math.max(0, headerIdx - 6), headerIdx).filter(s2 => s2.conf >= 70 && /[a-zà-ÿ]{3,}/i.test(s2.text) && s2.text.length < 80);
+    const near = real.slice(Math.max(0, headerIdx - 6), headerIdx).filter(s2 => s2.conf >= 70 && /[a-zà-ÿ]{3,}/i.test(s2.text) && s2.text.length < 80 && !/^[:\d•*·+-]/.test(s2.text) && !LABEL_WORDS.test(s2.text));
     if (near.length) candidates.push(near[0]);
   }
   if (candidates.length) {

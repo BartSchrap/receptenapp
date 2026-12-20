@@ -1,7 +1,10 @@
 // Service worker: maakt de app offline bruikbaar.
 // De bestanden voor tekstherkenning en PDF (vendor/) worden pas bewaard als je ze een keer gebruikt.
 // Verhoog CACHE bij elke nieuwe versie, dan halen apparaten de update op.
-const CACHE = 'recepten-v0.4.5';
+const CACHE = 'recepten-v0.5.0';
+// Grote bibliotheken en modellen (vendor/) apart bewaren, zodat ze bij een update niet opnieuw geladen worden.
+// Verhoog VENDOR alleen als er in vendor/ iets verandert.
+const VENDOR = 'recepten-vendor-1';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/util.js', './js/render.js', './js/cook.js', './js/timers.js', './js/sample.js',
@@ -15,7 +18,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== VENDOR).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -23,6 +26,13 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  if (new URL(req.url).pathname.includes('/vendor/')) {
+    e.respondWith(caches.open(VENDOR).then(c => c.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    }))));
+    return;
+  }
   e.respondWith(
     // cache: 'no-cache' zodat de browser niet een oude versie uit zijn eigen cache geeft.
     fetch(req, { cache: 'no-cache' }).then(res => {
