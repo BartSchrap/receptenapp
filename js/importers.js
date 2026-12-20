@@ -120,22 +120,22 @@ function vendorUrl(path) {
 }
 
 // Maakt een afbeelding geschikt voor tekstherkenning: niet te groot, grijs, met wat extra contrast.
-async function prepareForOcr(file) {
+async function prepareForOcr(file, { plain = false } = {}) {
   const bmp = await createImageBitmap(file).catch(() => null);
   if (!bmp) return null;
   const o = window.__ocrOpts || {};
-  const max = o.max || 3400;
+  const max = o.max || (plain ? 2400 : 3400);
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * scale);
   const h = Math.round(bmp.height * scale);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const ctx = c.getContext('2d');
-  ctx.filter = o.filter || 'grayscale(1) blur(1px) contrast(1.3)';
+  ctx.filter = plain ? 'none' : (o.filter || 'grayscale(1) blur(1px) contrast(1.3)');
   ctx.drawImage(bmp, 0, 0, w, h);
   ctx.filter = 'none';
   bmp.close && bmp.close();
-  if (o.flatten !== false) flattenLighting(c);
+  if (!plain && o.flatten !== false) flattenLighting(c);
   return c;
 }
 
@@ -265,7 +265,72 @@ function splitForOcr(canvas, layout) {
   return [cropCanvas(canvas, 0, x - margin), cropCanvas(canvas, x + margin, canvas.width - x - margin)];
 }
 
+// ---------- Tekstherkenning met PaddleOCR (standaard) ----------
+// PaddleOCR (PP-OCRv6 tiny) draait via ONNX Runtime in de browser. Het herkent foto's van schermen,
+// scheve pagina's en kookboeken veel beter dan Tesseract. Lukt het laden niet (oud apparaat), dan valt
+// de app terug op Tesseract.
+let paddleLoading = null;
+function getPaddle() {
+  if (!paddleLoading) {
+    paddleLoading = (async () => {
+      const mod = await import(vendorUrl('paddle/paddle-ocr.js'));
+      mod.ort.env.wasm.wasmPaths = vendorUrl('paddle/');
+      if (!self.crossOriginIsolated) mod.ort.env.wasm.numThreads = 1;
+      const get = async p => {
+        const res = await fetch(vendorUrl('paddle/' + p));
+        if (!res.ok) throw new Error('Model niet gevonden: ' + p);
+        return res.arrayBuffer();
+      };
+      const [detection, recognition, charactersDictionary] = await Promise.all([
+        get('PP-OCRv6_tiny_det.ort'), get('PP-OCRv6_tiny_rec.ort'), get('ppocrv6_tiny_dict.txt'),
+      ]);
+      const svc = new mod.PaddleOcrService({
+        model: { detection, recognition, charactersDictionary },
+        session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' },
+      });
+      await svc.initialize();
+      return svc;
+    })().catch(e => { paddleLoading = null; throw e; });
+  }
+  return paddleLoading;
+}
+
+async function ocrImagesPaddle(files, onStatus, layout) {
+  onStatus('Tekstherkenning laden (eenmalig ongeveer 21 MB)…');
+  const svc = await getPaddle();
+  const texts = [];
+  for (let i = 0; i < files.length; i++) {
+    const canvas = await prepareForOcr(files[i], { plain: true });
+    if (!canvas) throw new Error('Deze afbeelding kan niet worden geopend.');
+    const parts = splitForOcr(canvas, layout);
+    for (let p = 0; p < parts.length; p++) {
+      const bits = [];
+      if (files.length > 1) bits.push(`foto ${i + 1} van ${files.length}`);
+      if (parts.length > 1) bits.push(p === 0 ? 'linkerpagina' : 'rechterpagina');
+      onStatus(`Tekst herkennen${bits.length ? ` (${bits.join(', ')})` : ''}…`);
+      const r = await svc.recognize(parts[p], { flatten: true });
+      const items = Array.isArray(r) ? r : (r.results || r.lines?.flat() || []);
+      let text = '';
+      try { text = layoutText({ paddle: items }); } catch (e) { console.warn('Indeling lezen mislukt', e); }
+      texts.push(cleanOcr(text || r.text || items.map(x => x.text).join('\n')));
+    }
+  }
+  return texts.filter(Boolean).join('\n\n');
+}
+
 export async function ocrImages(files, onStatus = () => {}, { layout = 'auto' } = {}) {
+  const engine = (window.__ocrOpts && window.__ocrOpts.engine) || 'paddle';
+  if (engine === 'paddle') {
+    try {
+      return await ocrImagesPaddle(files, onStatus, layout);
+    } catch (e) {
+      console.warn('PaddleOCR mislukt, terugvallen op Tesseract', e);
+    }
+  }
+  return ocrImagesTesseract(files, onStatus, { layout });
+}
+
+async function ocrImagesTesseract(files, onStatus = () => {}, { layout = 'auto' } = {}) {
   if (!tesseractLoading) tesseractLoading = loadScript(vendorUrl('tesseract/tesseract.min.js'));
   onStatus('Tekstherkenning laden (eenmalig ongeveer 7 MB)…');
   await tesseractLoading;

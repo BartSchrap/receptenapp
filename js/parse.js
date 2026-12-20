@@ -316,7 +316,9 @@ function fuzzySection(l) {
   for (const [name, words] of FUZZY_HEADERS) {
     for (const w of words) {
       const cand = headerWord(w);
-      if (editDistance(word, cand) <= Math.floor(cand.length / 6)) return { name, rest: m[2].replace(/^[\s:.-]+/, '') };
+      // Met "(2 personen)" erachter is het vrijwel zeker een kop, dan mag de leesfout groter zijn.
+      const loose = /\(?\s*\d*\s*(personen|pers\b|porties)/i.test(m[2]);
+      if (editDistance(word, cand) <= Math.floor(cand.length / (loose ? 4 : 6))) return { name, rest: m[2].replace(/^[\s:.-]+/, '') };
     }
   }
   return null;
@@ -354,15 +356,15 @@ function sectionOf(line) {
     }
   }
   const f = fuzzySection(l);
-  if (f && (!f.rest || /^(voor|for|\()/i.test(f.rest))) return f;
+  if (f && (!f.rest || /^(voor|for|\(|\d*\s*personen)/i.test(f.rest))) return f;
   return null;
 }
 
 const UNIT_WORDS = 'g|gr|gram|kg|kilo|mg|ml|cl|dl|l|liter|el|tl|eetlepels?|theelepels?|eetl|theel|kopjes?|kop|cups?|tbsp|tsp|tablespoons?|teaspoons?|oz|lb|snufje|snuf|scheutje|scheut|takje|takjes|teentjes?|tenen|teen|stuks?|st|blik|blikje|blikken|pakje|pakken|pak|zakje|zak|bosje|bos|handvol|plakjes?|plakken|sneetjes?|bol|bollen|stengels?|blaadjes?|potje|pot|beker|bekertje|glas|mespunt|druppels?|knoflookteentjes?';
 const QTY_START_RE = new RegExp(`^\\s*(?:[-•*·▪●○]\\s*)?(?:\\d+(?:[.,/]\\d+)?|[½¼¾⅓⅔⅛]|een|één|twee|drie|vier|vijf|zes|half|halve|paar|enkele)\\s*(?:-|–|à|tot)?\\s*\\d*\\s*(?:${UNIT_WORDS})?\\b`, 'i');
 const UNIT_ONLY_RE = new RegExp(`^\\s*(?:${UNIT_WORDS})\\b`, 'i');
-const BULLET_RE = /^\s*(?:[-•*·▪●○◦«»°+>✓✔■□]|[eo](?=\s+\S))\s*(?=\S)/;
-const NUMBERED_RE = /^\s*(?:stap|step)?\s*(\d{1,2})\s*[.):]\s+\S/i;
+const BULLET_RE = /^\s*(?:[-•*·▪●○◦«»°+>✓✔■□]|[eo](?=\s+\S)|[.,:;](?=\s+\S))\s*(?=\S)/;
+const NUMBERED_RE = /^\s*(?:stap|step)?\s*(\d{1,2})\s*[.):](?:\s+\S|(?=[A-Za-zÀ-ÿ]))/i;
 
 // Gebiedende wijs waarmee bereidingsstappen meestal beginnen.
 const STEP_VERB_RE = /^(?:\d{1,2}\s*[.)]\s*)?(snijd|snij|verhit|bak|kook|voeg|meng|roer|doe|giet|schenk|laat|breng|schil|rasp|hak|pel|verwarm|zet|leg|strooi|bestrooi|besprenkel|serveer|klop|kneed|rol|vul|schep|haal|spoel|was|dep|fruit|stoof|smelt|blancheer|pureer|mix|zeef|week|marineer|verdeel|garneer|proef|bedek|dek|draai|keer|prik|rooster|grill|gril|frituur|wok|maak|neem|plaats|pers|kruid|wrijf|vet|bekleed|snipper|plet|prak|stamp|bind|schuif|controleer|bewaar|zeef|halveer|ontdooi|wikkel|spatel|smeer|giet|gaar|trek|kluts|spuit|steek|bestrijk|ris|droog|wassen|snijden|koken|bakken|mengen|toevoegen|verwarmen|heat|add|mix|stir|cook|bake|chop|slice|place|put|serve|combine|preheat|whisk|pour|bring|let|season|remove|transfer|cut|fry|boil|simmer|drain|spread|sprinkle)\b/i;
@@ -410,7 +412,8 @@ function splitNumberedSteps(lines) {
   if (!/(^|\n)\s*(?:stap\s*)?1\s*[.):]/i.test(joined)) return lines;
   const out = [];
   for (const l of lines) {
-    if (NUMBERED_RE.test(l) || /:\s*$/.test(l) || !out.length) out.push(l);
+    // Een nieuwe zin met een werkwoord vooraan is ook een nieuwe stap (stapnummer weggevallen bij het lezen).
+    if (NUMBERED_RE.test(l) || /:\s*$/.test(l) || !out.length || (/^[A-Z]/.test(l) && STEP_VERB_RE.test(l))) out.push(l);
     else out[out.length - 1] += ' ' + l;
   }
   return out;
@@ -452,7 +455,7 @@ function extractMeta(lines, r) {
     const l = line.toLowerCase();
     let used = false;
     let m;
-    if (!r.servings && (m = l.match(/(?:^|\b)(?:voor|serves|porties?|aantal personen|personen|yield|makes|opbrengst)\s*:?\s*(\d+)(?:\s*(?:-|–|à|tot)\s*\d+)?\s*([a-z]+)?/)) && l.length < 60) {
+    if (!r.servings && (m = l.match(/(?:^|\b)(?:voor|serves|porties?|aantal\s*personen|personen|yield|makes|opbrengst)\s*:?\s*(\d+)(?:\s*(?:-|–|à|tot)\s*\d+)?\s*([a-z]+)?/)) && l.length < 60) {
       r.servings = Number(m[1]);
       const unit = (m[2] || '').replace(/^(pers|persons?|people|servings?|porties?)$/, 'personen');
       r.servingsUnit = unit && !/^(min|minuten|uur)$/.test(unit) ? unit : 'personen';
