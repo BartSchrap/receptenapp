@@ -686,8 +686,55 @@ async function pdfToText(file, onStatus) {
     texts.push(lines.map(l => l.trim()).filter(Boolean).join('\n'));
   }
   const text = texts.join('\n\n').trim();
-  if (text.replace(/\s/g, '').length > 40) return { text, image: null, pdf };
+  if (text.replace(/\s/g, '').length > 40) {
+    onStatus('Foto zoeken in de PDF…');
+    const image = await pdfLargestImage(pdf, pdfjs).catch(() => null);
+    return { text, image, pdf };
+  }
   return { text: '', image: null, pdf, scanned: true };
+}
+
+// Zoekt de grootste ingebedde foto in de eerste pagina's (bijv. AH-recept-PDF).
+// Logo's, pictogrammen en smalle balken worden overgeslagen.
+async function pdfLargestImage(pdf, pdfjs) {
+  const OPS = pdfjs.OPS;
+  const wanted = new Set([OPS.paintImageXObject, OPS.paintJpegXObject].filter(v => v !== undefined));
+  let best = null;
+  for (let i = 1; i <= Math.min(pdf.numPages, 3); i++) {
+    const page = await pdf.getPage(i);
+    const ops = await page.getOperatorList();
+    for (let k = 0; k < ops.fnArray.length; k++) {
+      if (!wanted.has(ops.fnArray[k])) continue;
+      const id = ops.argsArray[k][0];
+      const store = String(id).startsWith('g_') ? page.commonObjs : page.objs;
+      const img = await new Promise(res => {
+        try { store.get(id, res); } catch (e) { res(null); }
+        setTimeout(() => res(null), 3000);
+      });
+      if (!img) continue;
+      const w = img.width || img.bitmap?.width, h = img.height || img.bitmap?.height;
+      if (!w || !h || w < 150 || h < 100 || w / h > 4 || h / w > 4) continue;
+      if (!best || w * h > best.w * best.h) best = { img, w, h };
+    }
+  }
+  if (!best) return null;
+  const c = document.createElement('canvas');
+  c.width = best.w; c.height = best.h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  const { img } = best;
+  if (img.bitmap) ctx.drawImage(img.bitmap, 0, 0);
+  else if (img.data) {
+    const n = best.w * best.h, src = img.data, out = new Uint8ClampedArray(n * 4);
+    const bpp = src.length / n;
+    if (bpp >= 4) out.set(src.subarray(0, n * 4));
+    else if (bpp >= 3) for (let p = 0; p < n; p++) { out[p*4] = src[p*3]; out[p*4+1] = src[p*3+1]; out[p*4+2] = src[p*3+2]; out[p*4+3] = 255; }
+    else if (bpp >= 1) for (let p = 0; p < n; p++) { out[p*4] = out[p*4+1] = out[p*4+2] = src[p]; out[p*4+3] = 255; }
+    else return null;
+    ctx.putImageData(new ImageData(out, best.w, best.h), 0, 0);
+  } else return null;
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  return blob ? new File([blob], 'pdf-foto.jpg', { type: 'image/jpeg' }) : null;
 }
 
 // Rendert PDF-pagina's naar afbeeldingen (voor gescande PDF's).
