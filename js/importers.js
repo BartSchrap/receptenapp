@@ -1,7 +1,7 @@
 // Bronnen inlezen: webpagina's, afbeeldingen (tekstherkenning), Word, PDF en tekstbestanden.
 // Zware onderdelen (tekstherkenning, PDF) worden pas geladen als je ze gebruikt.
 
-import { resizeImage } from './util.js';
+import { resizeImage, ensureDecodable } from './util.js';
 import { layoutText } from './ocrlayout.js';
 
 // ---------- Webpagina's ophalen ----------
@@ -121,6 +121,7 @@ function vendorUrl(path) {
 
 // Maakt een afbeelding geschikt voor tekstherkenning: niet te groot, grijs, met wat extra contrast.
 async function prepareForOcr(file, { plain = false } = {}) {
+  file = await ensureDecodable(file).catch(() => file);
   const bmp = await createImageBitmap(file).catch(() => null);
   if (!bmp) return null;
   const o = window.__ocrOpts || {};

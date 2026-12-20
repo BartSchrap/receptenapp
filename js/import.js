@@ -1,7 +1,7 @@
 // Scherm "Recept importeren": link, foto/scan, tekst plakken of bestand.
 // Het resultaat gaat als concept naar het gewone receptformulier, zodat je alles kunt controleren voor je opslaat.
 
-import { esc, resizeImage } from './util.js';
+import { esc, resizeImage, ensureDecodable } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported } from './parse.js';
 import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64, getSettings } from './importers.js';
 import { aiAvailable, aiExtract } from './ai.js';
@@ -249,9 +249,14 @@ export function renderImport(app, header, initialTab) {
       if (edited) { photos[Number(j)] = edited; drawThumbs(); }
     }
   };
-  function addPhotos(files) {
-    const imgs = [...files].filter(f => fileKind(f) === 'image');
+  async function addPhotos(files) {
+    let imgs = [...files].filter(f => fileKind(f) === 'image');
     if (!imgs.length) return;
+    // iPhone-foto's (HEIC) omzetten voor browsers die ze niet zelf kunnen tonen.
+    if (imgs.some(f => /hei[cf]/i.test(f.type || f.name || ''))) setStatus('Foto omzetten…');
+    try { imgs = await Promise.all(imgs.map(f => ensureDecodable(f))); }
+    catch (e) { console.warn(e); setError('Deze foto kan niet worden geopend. Probeer hem als JPEG te bewaren.'); return; }
+    setStatus('');
     photos.push(...imgs);
     showTab('foto');
     drawThumbs();
