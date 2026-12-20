@@ -85,12 +85,22 @@ function header(title, { back = null, actions = '' } = {}) {
 // ---------- Overzicht en zoeken ----------
 
 function recipeSearchFields(r) {
+  // Alleen velden die je in de app ziet. De oude 'korte beschrijving' doet niet meer mee.
   return {
     title: normalize(r.title),
-    ingredients: normalize((r.ingredients || []).join(' ')),
-    tags: normalize([...(r.tags || []), r.category, r.cuisine, ...(r.diet || []), r.difficulty].join(' ')),
-    other: normalize([r.description, (r.steps || []).join(' '), r.notes, r.variations, r.source, (r.equipment || []).join(' ')].join(' ')),
+    ingredients: normalize((r.ingredients || []).join(' \n ')),
+    tags: normalize([...(r.tags || []), r.category, r.cuisine, ...(r.diet || []), r.difficulty].join(' \n ')),
+    other: normalize([(r.steps || []).join(' \n '), r.notes, r.variations, r.source, (r.equipment || []).join(' \n ')].join(' \n ')),
   };
+}
+
+// Een zoekwoord telt als het aan het begin of eind van een woord staat:
+// 'kip' vindt 'kipfilet', 'kippendijen' en 'soepkip', maar niet 'omkippen'.
+// Woorden van 5 letters of meer mogen overal in een woord staan.
+function wordMatcher(w) {
+  const e = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (w.length >= 5) return new RegExp(e);
+  return new RegExp(`(^|[^a-z0-9])${e}|${e}($|[^a-z0-9])`);
 }
 
 function matchRecipe(r, words) {
@@ -99,11 +109,12 @@ function matchRecipe(r, words) {
   let score = 0;
   const where = new Set();
   for (const w of words) {
+    const re = wordMatcher(w);
     let hit = false;
-    if (f.title.includes(w)) { score += 10; hit = true; where.add('naam'); }
-    if (f.ingredients.includes(w)) { score += 5; hit = true; where.add('ingrediënten'); }
-    if (f.tags.includes(w)) { score += 4; hit = true; where.add('tags/categorie'); }
-    if (f.other.includes(w)) { score += 1; hit = true; where.add('tekst'); }
+    if (re.test(f.title)) { score += 10; hit = true; where.add('naam'); }
+    if (re.test(f.ingredients)) { score += 5; hit = true; where.add('ingrediënten'); }
+    if (re.test(f.tags)) { score += 4; hit = true; where.add('tags/categorie'); }
+    if (re.test(f.other)) { score += 1; hit = true; where.add('bereiding/notities/bron'); }
     if (!hit) return null; // alle woorden moeten ergens voorkomen
   }
   return { score, where: [...where] };
