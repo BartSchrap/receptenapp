@@ -75,7 +75,7 @@ export async function fetchPage(url, onStatus = () => {}) {
     } catch (e) { errors.push(`${p.name}: ${e.name === 'AbortError' ? 'te traag' : e.message}`); }
   }
   const err = new Error(blocked
-    ? 'Deze website laat de app de pagina niet ophalen. Open het recept in Safari, kopieer de tekst (of maak screenshots) en gebruik "Tekst plakken" of "Foto of scan".'
+    ? 'Deze website laat de app de pagina niet ophalen. Gebruik de bladwijzer "Naar receptenapp" (uitleg hieronder): open het recept in je browser, tik op de bladwijzer en plak het hier.'
     : 'De pagina kon niet worden opgehaald. Controleer de link, of kopieer de tekst van het recept en gebruik "Tekst plakken".');
   err.blocked = blocked;
   err.details = errors;

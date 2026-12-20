@@ -2,10 +2,11 @@
 // Het resultaat gaat als concept naar het gewone receptformulier, zodat je alles kunt controleren voor je opslaat.
 
 import { esc, resizeImage, ensureDecodable } from './util.js';
-import { parseHtml, parseRecipeText, normalizeImported } from './parse.js';
+import { parseHtml, parseRecipeText, normalizeImported, recipeFromSchema } from './parse.js';
 import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes } from './importers.js';
 import { aiAvailable, aiExtract } from './ai.js';
 import { editImage } from './imageedit.js';
+import { bookmarkletUrl, readBookmarkData } from './bookmarklet.js';
 
 const DRAFT_KEY = 'importDraft';
 
@@ -62,6 +63,29 @@ export function renderImport(app, header, initialTab) {
           <button class="btn primary" type="submit">Ophalen</button>
         </form>
         <p><button class="btn link" id="paste-url" type="button">Link uit klembord plakken</button></p>
+        <details class="bookmark-help" id="bookmark-help">
+          <summary><strong>Lukt het niet bij een site, zoals Albert Heijn?</strong> Gebruik de bladwijzer.</summary>
+          <p>Sommige sites (zoals ah.nl) laten de app hun pagina niet ophalen. Met de bladwijzer <strong>Naar receptenapp</strong> neem je het recept over vanuit je eigen browser: hij leest het recept uit de pagina die je open hebt en kopieert het.</p>
+          <h4>Zo gebruik je hem</h4>
+          <ol>
+            <li>Open het recept op de website, bijvoorbeeld op ah.nl.</li>
+            <li>Kies de bladwijzer <strong>Naar receptenapp</strong>. Er verschijnt een melding rechtsboven.</li>
+            <li>Op de Mac: klik op <strong>Open in receptenapp</strong>, dan staat het recept direct klaar.<br>
+                Op de iPad (of als de app op je beginscherm staat): open de app, ga naar <strong>Importeren, Tekst plakken</strong>, tik op <strong>Plakken uit klembord</strong> en dan op <strong>Omzetten naar recept</strong>.</li>
+          </ol>
+          <h4>Installeren op de Mac (Safari, Firefox of Chrome)</h4>
+          <ol>
+            <li>Zet de favorietenbalk aan (Safari: Weergave, Toon favorietenbalk).</li>
+            <li>Sleep deze knop naar de favorietenbalk: <a class="btn bookmark-btn" id="bm-link" href="#">⭐ Naar receptenapp</a></li>
+          </ol>
+          <h4>Installeren op de iPad (Safari)</h4>
+          <ol>
+            <li>Tik hier: <button class="btn" id="bm-copy" type="button">Code van de bladwijzer kopiëren</button> <span class="muted" id="bm-copy-status"></span></li>
+            <li>Open in Safari een willekeurige pagina, tik op het deel-icoon en kies <strong>Voeg bladwijzer toe</strong>. Noem hem <strong>Naar receptenapp</strong> en bewaar.</li>
+            <li>Open je bladwijzers (boekje-icoon), tik op <strong>Wijzig</strong>, kies <strong>Naar receptenapp</strong>, wis het adres en plak de gekopieerde code. Tik op Gereed.</li>
+            <li>Gebruiken: open een recept, tik op het boekje-icoon en kies <strong>Naar receptenapp</strong>.</li>
+          </ol>
+        </details>
       </section>
 
       <section class="tab-panel" data-panel="foto">
@@ -357,15 +381,58 @@ export function renderImport(app, header, initialTab) {
   $('#text-go').onclick = () => run(async () => {
     const text = $('#paste').value.trim();
     if (!text) throw new Error('Plak eerst de tekst van een recept.');
+    const bm = readBookmarkData(text);
+    if (bm) return importBookmark(bm);
     const url = text.match(/^https?:\/\/\S+$/);
     if (url) return importUrl(url[0]);
     if (useAi()) return finishWithAi({ text });
     return finishFromText(text);
   });
   $('#paste-text').onclick = async () => {
-    try { $('#paste').value = await navigator.clipboard.readText(); }
-    catch (e) { setError('Plakken lukt niet automatisch. Houd je vinger in het tekstveld en kies "Plak".'); }
+    try {
+      const t = await navigator.clipboard.readText();
+      const bm = readBookmarkData(t);
+      if (bm) { $('#paste').value = ''; return run(() => importBookmark(bm)); }
+      $('#paste').value = t;
+    } catch (e) { setError('Plakken lukt niet automatisch. Houd je vinger in het tekstveld en kies "Plak".'); }
   };
+
+  // ---------- Bladwijzer ----------
+  // Recept dat de bladwijzer uit een webpagina haalde (via het klembord of de link "Open in receptenapp").
+  async function importBookmark(bm) {
+    let photo = '';
+    if (bm.recipe) {
+      const r = recipeFromSchema(bm.recipe, bm.url || '');
+      if (!r.source && bm.url) r.source = bm.url;
+      const img = r._imageUrl || bm.image;
+      if (img) { setStatus('Foto ophalen…'); r.photo = await fetchImageAsPhoto(img).catch(() => ''); }
+      openDraft(r);
+      return;
+    }
+    if (bm.image) { setStatus('Foto ophalen…'); photo = await fetchImageAsPhoto(bm.image).catch(() => ''); }
+    const ctx = { source: bm.url || '', photo, title: bm.title || '' };
+    if (!bm.text) throw new Error('De bladwijzer vond op deze pagina geen recept.');
+    if (useAi()) return finishWithAi({ text: bm.text, pageUrl: bm.url || '' }, ctx);
+    showTab('tekst');
+    setError('Deze website geeft het recept niet in een standaardvorm door. Hieronder staat de tekst van de pagina; haal weg wat niet bij het recept hoort en zet het om.');
+    showReview(bm.text, ctx);
+  }
+  const appUrl = location.origin + location.pathname.replace(/index\.html$/, '');
+  const bmUrl = bookmarkletUrl(appUrl);
+  const bmLink = $('#bm-link');
+  bmLink.setAttribute('href', bmUrl);
+  bmLink.onclick = e => { e.preventDefault(); setError('Sleep deze knop naar je favorietenbalk; klikken doet hier niets.'); };
+  $('#bm-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(bmUrl); $('#bm-copy-status').textContent = 'Gekopieerd.'; }
+    catch (e) { $('#bm-copy-status').textContent = 'Kopiëren lukte niet.'; }
+  };
+  // Geopend via "Open in receptenapp": het recept zit in de link.
+  const bmParam = new URLSearchParams(location.hash.split('?')[1] || '').get('bladwijzer');
+  if (bmParam) {
+    history.replaceState(null, '', '#/importeren/tekst');
+    const bm = readBookmarkData(bmParam);
+    if (bm) run(() => importBookmark(bm));
+  }
 
   // ---------- Bestanden ----------
   async function importFile(file) {

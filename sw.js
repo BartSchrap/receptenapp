@@ -1,14 +1,14 @@
 // Service worker: maakt de app offline bruikbaar.
 // De bestanden voor tekstherkenning en PDF (vendor/) worden pas bewaard als je ze een keer gebruikt.
 // Verhoog CACHE bij elke nieuwe versie, dan halen apparaten de update op.
-const CACHE = 'recepten-v0.5.7';
+const CACHE = 'recepten-v0.5.8';
 // Grote bibliotheken en modellen (vendor/) apart bewaren, zodat ze bij een update niet opnieuw geladen worden.
 // Verhoog VENDOR alleen als er in vendor/ iets verandert.
 const VENDOR = 'recepten-vendor-1';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/util.js', './js/render.js', './js/cook.js', './js/timers.js', './js/sample.js',
-  './js/import.js', './js/importers.js', './js/parse.js', './js/ai.js', './js/imageedit.js', './js/ocrlayout.js', './js/dialog.js',
+  './js/import.js', './js/importers.js', './js/parse.js', './js/ai.js', './js/imageedit.js', './js/ocrlayout.js', './js/bookmarklet.js', './js/dialog.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
