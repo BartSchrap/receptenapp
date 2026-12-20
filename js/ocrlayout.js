@@ -117,7 +117,7 @@ function paddleSegments(items) {
       if (o === n || o.merged || STEP_NO_RE.test(o.text)) continue;
       const overlap = Math.min(n.y1, o.y1) - Math.max(n.y0, o.y0);
       const gap = o.x0 - n.x1;
-      if (overlap > Math.min(n.h, o.h) * 0.5 && gap > -n.h && gap < Math.max(n.h, o.h) * 3 && (!best || o.x0 < best.x0)) best = o;
+      if (overlap > Math.min(n.h, o.h) * 0.5 && gap > -n.h && gap < Math.max(n.h, o.h) * 1.2 && (!best || o.x0 < best.x0)) best = o;
     }
     if (best) {
       best.text = n.text.replace(/\s*[.):]?$/, '.') + ' ' + best.text;
@@ -131,6 +131,58 @@ function paddleSegments(items) {
     if (sg.conf < MIN_SEG_CONF && !(letters >= 4 && sg.conf >= MIN_SEG_CONF - 10)) return false;
     return letters + (sg.text.match(/\p{N}/gu) || []).length >= 2;
   });
+}
+
+// Kookboekopmaak met ingrediënten in een smalle kolom links (rechts uitgelijnd) en de bereiding rechts,
+// waarbij elk ingrediënt naast de zin staat waarin het gebruikt wordt. We maken daar een ingrediëntenlijst
+// van en lezen de bereiding rij voor rij, zodat de zinnen compleet blijven ("Snijd 250 g champignons in plakjes.").
+const QTY_LEAD = /^\s*(\d|[½¼¾⅓⅔]|een\b|één\b|half\b|halve\b|snufje\b|scheutje\b|zout\b|peper\b)/i;
+const JOIN_NEXT = /(,|\ben|\bof|\bmet|gehakte|gehakt|gesneden|geraspte|gesnipperde|gemalen|gedroogde|gekookte|verse|fijne|grove|zachte|witte|rode|groene|gele|zwarte|halve)$/i;
+
+function inlineIngredientLayout(segs) {
+  const W = Math.max(...segs.map(sg => sg.x1));
+  const qty = segs.filter(sg => QTY_LEAD.test(sg.text) && sg.text.length <= 45 && (sg.x1 - sg.x0) < W * 0.45);
+  if (qty.length < 4) return null;
+  const edge = median(qty.map(sg => sg.x1));
+  const tol = W * 0.03;
+  const left = segs.filter(sg => Math.abs(sg.x1 - edge) <= tol && sg.text.length <= 45 && (sg.x1 - sg.x0) < W * 0.45);
+  const right = segs.filter(sg => sg.x0 >= edge - tol && sg.x0 <= edge + W * 0.06 && !left.includes(sg));
+  const qtyShare = left.filter(sg => QTY_LEAD.test(sg.text)).length / left.length;
+  // Rechts uitgelijnd: de linkerkanten wisselen sterk, de rechterkanten niet.
+  const spread = Math.max(...left.map(sg => sg.x0)) - Math.min(...left.map(sg => sg.x0));
+  if (left.length < 4 || right.length < 4 || qtyShare < 0.6 || spread < tol * 2) return null;
+
+  const top = Math.min(...left.map(sg => sg.y0), ...right.map(sg => sg.y0));
+  const bottom = Math.max(...left.map(sg => sg.y1), ...right.map(sg => sg.y1));
+  const lh = median(right.map(sg => sg.y1 - sg.y0)) || 20;
+  const byY = arr => [...arr].sort((p, q) => p.y0 - q.y0);
+
+  // Titel: de grootste tekst boven het recept.
+  const above = segs.filter(sg => sg.y1 <= top + lh * 0.5 && (sg.text.match(/\p{L}/gu) || []).length >= 5 && sg.conf >= 60);
+  const title = above.length ? above.reduce((p, q) => (q.size > p.size ? q : p)) : null;
+
+  // Ingrediënten: een regel zonder hoeveelheid hoort bij de vorige als die op een bijvoeglijk woord eindigt.
+  const ingredients = [];
+  for (const sg of byY(left)) {
+    const prev = ingredients[ingredients.length - 1];
+    if (prev && !QTY_LEAD.test(sg.text) && JOIN_NEXT.test(prev.trim())) ingredients[ingredients.length - 1] = prev + ' ' + sg.text;
+    else ingredients.push(sg.text);
+  }
+
+  // Bereiding: rij voor rij, links en rechts samen.
+  const rows = [];
+  for (const sg of byY([...left, ...right])) {
+    const cy = (sg.y0 + sg.y1) / 2;
+    const row = rows.find(r => Math.abs(r.cy - cy) < lh * 0.5);
+    if (row) row.items.push(sg); else rows.push({ cy, items: [sg] });
+  }
+  rows.sort((p, q) => p.cy - q.cy);
+  const lines = rows.map(r => r.items.sort((p, q) => p.x0 - q.x0).map(sg => sg.text).join(' '));
+
+  // Wat onder het recept staat (tips, paginanummer) gaat mee als losse tekst.
+  const below = byY(segs.filter(sg => sg.y0 >= bottom && !left.includes(sg) && !right.includes(sg))).map(sg => sg.text);
+  return [title ? title.text : '', '', 'Ingrediënten', ...ingredients.map(t => t.replace(/[.,;]$/, '')), '', 'Bereiding', ...lines, ...(below.length ? ['', ...below] : [])]
+    .join('\n').trim();
 }
 
 const LABEL_WORDS = /^(gang|categorie|aantal|personen|porties|bereidingstijd|voorbereiding|voorbereiden|bereiden|kooktijd|wachtt?ijd|oventijd|baktijd|totale?|keuken|bron|tags?|tijd|moeilijkheid)\b/i;
@@ -149,6 +201,8 @@ export function layoutText(data) {
     segs = lines.flatMap(lineSegments);
   }
   if (!segs.length) return '';
+  const inline = inlineIngredientLayout(segs);
+  if (inline) return inline;
   const mh = median(segs.map(s => s.h)) || 12;
   const groups = xyCut(segs, mh);
   let ordered = [];
