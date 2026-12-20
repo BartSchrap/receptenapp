@@ -37,14 +37,14 @@ function rotated(src, quarter, fine) {
   return c;
 }
 
-export function editImage(input, { title = 'Foto bewerken' } = {}) {
+export function editImage(input, { title = 'Foto bewerken', crop: startCrop = null, hint = '' } = {}) {
   return new Promise(async (resolve) => {
     let src;
     try { src = await loadSource(input); } catch (e) { resolve(null); return; }
     let quarter = 0;
     let fine = 0;
     let work = rotated(src, 0, 0);
-    let crop = { x: 0, y: 0, w: 1, h: 1 }; // als fracties van het gedraaide beeld
+    let crop = startCrop ? { ...startCrop } : { x: 0, y: 0, w: 1, h: 1 }; // als fracties van het gedraaide beeld
 
     const overlay = document.createElement('div');
     overlay.className = 'img-editor';
@@ -57,6 +57,7 @@ export function editImage(input, { title = 'Foto bewerken' } = {}) {
         <strong>${title}</strong>
         <button type="button" class="btn primary" data-act="done">Klaar</button>
       </div>
+      ${hint ? `<p class="ie-hint">${hint}</p>` : ''}
       <div class="ie-stage">
         <div class="ie-frame">
           <canvas class="ie-canvas"></canvas>

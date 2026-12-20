@@ -389,3 +389,12 @@ body.no-scroll { overflow: hidden; }
 .icon-btn.trash { color: var(--danger); font-size: 1.1rem; }
 .form-actions .push-right { margin-left: auto; }
 .card-source { color: var(--muted); font-size: .8rem; margin-top: 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* Receptfoto uit de pagina */
+.photo-pick { margin-top: 16px; }
+.photo-pick h3 { margin: 0 0 8px; font-size: 1rem; }
+.photo-pick-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.photo-pick-prev { width: 160px; height: 120px; border-radius: 12px; background: var(--line); display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+.photo-pick-prev img { width: 100%; height: 100%; object-fit: cover; }
+.photo-pick-row p { margin: 0 0 8px; }
+.ie-hint { text-align: center; margin: 4px 0; color: #fff; opacity: .85; font-size: .9rem; }

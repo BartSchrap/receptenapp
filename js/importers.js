@@ -296,21 +296,32 @@ function getPaddle() {
   return paddleLoading;
 }
 
+// Tekstkaders van de laatste herkenning, per foto (in fracties van de foto), om een receptfoto voor te stellen.
+export let lastTextBoxes = [];
+
 async function ocrImagesPaddle(files, onStatus, layout) {
   onStatus('Tekstherkenning laden (eenmalig ongeveer 21 MB)…');
   const svc = await getPaddle();
   const texts = [];
+  lastTextBoxes = [];
   for (let i = 0; i < files.length; i++) {
     const canvas = await prepareForOcr(files[i], { plain: true });
     if (!canvas) throw new Error('Deze afbeelding kan niet worden geopend.');
     const parts = splitForOcr(canvas, layout);
+    const boxes = [];
+    lastTextBoxes[i] = boxes;
     for (let p = 0; p < parts.length; p++) {
+      const offset = p === 0 ? 0 : canvas.width - parts[p].width;
       const bits = [];
       if (files.length > 1) bits.push(`foto ${i + 1} van ${files.length}`);
       if (parts.length > 1) bits.push(p === 0 ? 'linkerpagina' : 'rechterpagina');
       onStatus(`Tekst herkennen${bits.length ? ` (${bits.join(', ')})` : ''}…`);
       const r = await svc.recognize(parts[p], { flatten: true });
       const items = Array.isArray(r) ? r : (r.results || r.lines?.flat() || []);
+      for (const it of items) {
+        const b = it.box;
+        if (b && (it.confidence || 0) > 0.5) boxes.push({ x0: (b.x + offset) / canvas.width, y0: b.y / canvas.height, x1: (b.x + offset + b.width) / canvas.width, y1: (b.y + b.height) / canvas.height });
+      }
       let text = '';
       try { text = layoutText({ paddle: items }); } catch (e) { console.warn('Indeling lezen mislukt', e); }
       texts.push(cleanOcr(text || r.text || items.map(x => x.text).join('\n')));
@@ -722,4 +733,74 @@ export async function readFile(file, onStatus = () => {}) {
 export async function imageToBase64(file, max = 1600) {
   const dataUrl = await resizeImage(file, max, 0.85);
   return dataUrl.split(',')[1];
+}
+
+// ---------- Receptfoto voorstellen ----------
+// Zoekt op een gefotografeerde pagina het grootste stuk zonder tekst dat wel beeld bevat (geen lege marge).
+// Geeft een uitsnede in fracties terug ({ x, y, w, h }) of null.
+export async function suggestPhotoCrop(file, textBoxes = []) {
+  file = await ensureDecodable(file).catch(() => file);
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return null;
+  const N = 48;
+  const cw = 4 * N, ch = 4 * N;
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0, cw, ch);
+  bmp.close && bmp.close();
+  const px = ctx.getImageData(0, 0, cw, ch).data;
+  // Per cel: spreiding van de helderheid en kleurigheid. Beeld (foto) is onrustig of kleurig, papier niet.
+  const pic = [];
+  for (let gy = 0; gy < N; gy++) {
+    const row = [];
+    for (let gx = 0; gx < N; gx++) {
+      let s = 0, s2 = 0, sat = 0, n = 0;
+      for (let y = gy * 4; y < gy * 4 + 4; y++) {
+        for (let x = gx * 4; x < gx * 4 + 4; x++) {
+          const i = (y * cw + x) * 4;
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          const l = 0.3 * r + 0.59 * g + 0.11 * b;
+          s += l; s2 += l * l; sat += Math.max(r, g, b) - Math.min(r, g, b); n++;
+        }
+      }
+      const mean = s / n;
+      const sd = Math.sqrt(Math.max(0, s2 / n - mean * mean));
+      row.push({ ok: sd > 14 || sat / n > 40, sd, sat: sat / n });
+    }
+    pic.push(row);
+  }
+  // Cellen met tekst (iets ruimer genomen) tellen niet mee.
+  for (const b of textBoxes) {
+    const gx0 = Math.max(0, Math.floor(b.x0 * N) - 1), gx1 = Math.min(N - 1, Math.ceil(b.x1 * N));
+    const gy0 = Math.max(0, Math.floor(b.y0 * N) - 1), gy1 = Math.min(N - 1, Math.ceil(b.y1 * N));
+    for (let y = gy0; y <= gy1; y++) for (let x = gx0; x <= gx1; x++) pic[y][x].ok = false;
+  }
+  // Grootste rechthoek van beeldcellen (histogrammethode).
+  const heights = new Array(N).fill(0);
+  let best = null;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) heights[x] = pic[y][x].ok ? heights[x] + 1 : 0;
+    const stack = [];
+    for (let x = 0; x <= N; x++) {
+      const h = x < N ? heights[x] : 0;
+      let start = x;
+      while (stack.length && stack[stack.length - 1].h >= h) {
+        const top = stack.pop();
+        const area = top.h * (x - top.x);
+        if (!best || area > best.area) best = { area, x0: top.x, x1: x, y1: y + 1, y0: y + 1 - top.h };
+        start = top.x;
+      }
+      stack.push({ x: start, h });
+    }
+  }
+  if (!best || best.area < N * N * 0.08) return null;
+  const w = (best.x1 - best.x0) / N, h = (best.y1 - best.y0) / N;
+  // Smalle stroken (een rand of de spiraalrug) zijn geen foto.
+  if (w < 0.25 || h < 0.15) return null;
+  // Een foto van een gerecht is kleurig of heeft veel detail; een tafelblad of egale achtergrond niet.
+  let sd = 0, sat = 0, n = 0;
+  for (let y = best.y0; y < best.y1; y++) for (let x = best.x0; x < best.x1; x++) { sd += pic[y][x].sd; sat += pic[y][x].sat; n++; }
+  if (sd / n < 22 && sat / n < 45) return null;
+  return { x: best.x0 / N, y: best.y0 / N, w, h };
 }
