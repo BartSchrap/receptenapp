@@ -217,6 +217,7 @@ async function renderList() {
           `<button class="chip ${s.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
       </div>
       <div id="results"></div>
+      <p class="app-version"><a href="#/instellingen">Versie ${esc(window.APP_VERSION || '')}</a></p>
     </div>`;
 
   const results = app.querySelector('#results');
@@ -645,7 +646,7 @@ async function renderSettings() {
         <h2>Alles wissen</h2>
         <p><button class="btn danger" id="wipe">Alle recepten verwijderen</button></p>
       </section>
-      <p class="muted">Receptenapp versie ${window.APP_VERSION || ''}</p>
+      <p class="muted">Receptenapp versie ${esc(window.APP_VERSION || '')}. Nieuwe versies komen vanzelf binnen; sluit de app en open hem opnieuw als je een update mist.</p>
     </div>`;
 
   app.querySelector('#export').onclick = async () => {
