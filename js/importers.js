@@ -685,13 +685,36 @@ async function pdfToText(file, onStatus) {
     if (line) lines.push(line);
     texts.push(lines.map(l => l.trim()).filter(Boolean).join('\n'));
   }
-  const text = texts.join('\n\n').trim();
+  const { text, source } = cleanPrintedPdf(texts.join('\n\n').trim());
   if (text.replace(/\s/g, '').length > 40) {
     onStatus('Foto zoeken in de PDF…');
     const image = await pdfLargestImage(pdf, pdfjs).catch(() => null);
-    return { text, image, pdf };
+    return { text, image, pdf, source };
   }
   return { text: '', image: null, pdf, scanned: true };
+}
+
+// Een webpagina die als PDF is afgedrukt heeft kop- en voetregels ("Titel | Site  https://..." en
+// "1 van 2  20/12/2026, 17:15"). Die gaan eruit; het webadres wordt de bron.
+export function cleanPrintedPdf(text) {
+  let source = '';
+  const lines = text.split('\n');
+  const count = {};
+  for (const l of lines) count[l.trim()] = (count[l.trim()] || 0) + 1;
+  const out = [];
+  for (let l of lines) {
+    const t = l.trim();
+    let m;
+    if ((m = t.match(/^(.{0,120}?)\s*(https?:\/\/\S+)$/)) && (count[t] > 1 || /\|/.test(m[1]))) { if (!source) source = m[2]; continue; }
+    if (/^\d+\s*(van|of|\/)\s*\d+\s+\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(,?\s*\d{1,2}:\d{2})?$/i.test(t)) continue;
+    if (/^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4},?\s*\d{1,2}:\d{2}.*\d+\s*(van|of|\/)\s*\d+$/i.test(t)) continue;
+    if (/^(lekker van|gemaakt met|bron)\b.{0,40}https?:\/\/\S+$/i.test(t)) continue;
+    if (/^([a-z]\s?){1,4}$/i.test(t) && t.length <= 7) continue; // losse letters van een logo
+    // Letterspatiëring uit de PDF: "A chtergrondinfo : tekst" -> "Achtergrondinfo: tekst"
+    l = l.replace(/^(\s*)([A-Z]) ([a-z]{3,})/, '$1$2$3').replace(/^(\s*\S+) : /, '$1: ');
+    out.push(l);
+  }
+  return { text: out.join('\n').replace(/\n{3,}/g, '\n\n').trim(), source };
 }
 
 // Zoekt de grootste ingebedde foto in de eerste pagina's (bijv. AH-recept-PDF).
