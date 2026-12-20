@@ -175,6 +175,7 @@ function recipeCard({ r, where }) {
           ${t ? `<span>⏱ ${formatMinutes(t)}</span>` : ''}
           ${stars(r.rating)}
         </div>
+        ${r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
         ${where && where.length && searchState.q ? `<div class="card-where">Gevonden in: ${esc(where.join(', '))}</div>` : ''}
       </div>
     </a>`;
@@ -282,6 +283,15 @@ async function renderList() {
 }
 
 // ---------- Receptdetail ----------
+
+// Korte bronnaam voor de kaartjes: bij een link alleen de websitenaam.
+function sourceLabel(src) {
+  src = String(src).trim();
+  if (/^https?:\/\//i.test(src)) {
+    try { return new URL(src).hostname.replace(/^www\./, ''); } catch (e) { /* */ }
+  }
+  return src;
+}
 
 function sourceHtml(src) {
   if (!src) return '';
