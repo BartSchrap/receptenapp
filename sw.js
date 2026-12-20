@@ -1,7 +1,7 @@
 // Service worker: maakt de app offline bruikbaar.
 // De bestanden voor tekstherkenning en PDF (vendor/) worden pas bewaard als je ze een keer gebruikt.
 // Verhoog CACHE bij elke nieuwe versie, dan halen apparaten de update op.
-const CACHE = 'recepten-v0.5.6';
+const CACHE = 'recepten-v0.5.7';
 // Grote bibliotheken en modellen (vendor/) apart bewaren, zodat ze bij een update niet opnieuw geladen worden.
 // Verhoog VENDOR alleen als er in vendor/ iets verandert.
 const VENDOR = 'recepten-vendor-1';

@@ -2,7 +2,7 @@
   --bg: #faf6f1;
   --surface: #ffffff;
   --text: #2a211c;
-  --muted: #7a6c63;
+  --muted: #6b5d54;
   --line: #e8ded4;
   --accent: #b5532d;
   --accent-text: #ffffff;
@@ -21,7 +21,7 @@
     --bg: #1c1815;
     --surface: #27211d;
     --text: #f2ebe4;
-    --muted: #a99c92;
+    --muted: #bfb2a8;
     --line: #3d342e;
     --accent: #e0794f;
     --accent-text: #1c1815;
@@ -374,7 +374,7 @@ body.no-scroll { overflow: hidden; }
 
 /* Voorbeeld van ingrediënten en stappen in het formulier */
 .list-preview:empty { display: none; }
-.list-preview { background: var(--card, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 8px; margin-top: -4px; }
+.list-preview { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 8px; margin-top: -4px; }
 .list-preview > p { margin: 8px 0 4px; font-size: .85rem; }
 .list-preview .steps li { padding: 6px 0; }
 
