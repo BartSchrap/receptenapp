@@ -406,3 +406,7 @@ body.no-scroll { overflow: hidden; }
 .bookmark-help ol { padding-left: 1.3em; margin: 4px 0; }
 .bookmark-help li { margin: 4px 0; }
 .bookmark-btn { cursor: grab; }
+
+/* ---------- Beschrijving ---------- */
+.detail .description { line-height: 1.55; margin: 0 0 1rem; max-width: 70ch; }
+.detail .description p { margin: 0 0 .6rem; }

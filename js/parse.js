@@ -190,7 +190,7 @@ export function recipeFromSchema(node, pageUrl = '') {
   extractMeta(steps.filter(st => /oven|°|graden/i.test(st)), oven);
   return {
     title: oneLine(node.name || node.headline),
-    description: oneLine(node.description).slice(0, 600),
+    description: oneLine(node.description).slice(0, 4000),
     ingredients: [].concat(node.recipeIngredient || node.ingredients || []).map(oneLine).filter(Boolean),
     steps,
     equipment: [].concat(node.tool || []).map(t => oneLine(typeof t === 'object' ? (t.name || '') : t)).filter(Boolean),
@@ -546,6 +546,12 @@ function formatMinutes(min) {
 }
 
 // Korte beschrijving als het recept er zelf geen heeft, bijv. "Hoofdgerecht met varkenshaas, paprika en ui voor 4 personen. Klaar in 2 uur en 40 minuten."
+// Herkent de samenvatting die eerdere versies zelf maakten ("Hoofdgerecht met kip, ui en rijst voor 4 personen. Klaar in ...").
+// Die tonen we niet als beschrijving.
+export function isGeneratedDescription(d) {
+  return !!d && d.length < 260 && /^(Gerecht|Ontbijt|Lunch|Voorgerecht|Soep|Salade|Hoofdgerecht|Bijgerecht|Nagerecht|Gebak|Brood|Snack|Saus|Drank|[A-Z][a-zà-ÿ]+) met [^.]+?( voor \d+ [a-zà-ÿ]+)?\.( Klaar in [^.]+\.)?$/.test(d.trim());
+}
+
 function makeDescription(r) {
   const names = [];
   const pick = skip => {
@@ -696,7 +702,8 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
     pre = keep;
   }
 
-  r.description = pre.filter(l => !/^(https?:|www\.)/i.test(l)).join(' ').slice(0, 600);
+  // Inleidende tekst: alinea's behouden, afgebroken regels weer aan elkaar.
+  r.description = joinWrapped(pre.filter(l => !/^(https?:|www\.)/i.test(l)), 'steps').join('\n').slice(0, 4000);
   const urlLine = lines.find(l => /^https?:\/\/\S+$/i.test(l));
   if (urlLine && !r.source) r.source = urlLine;
 
@@ -745,7 +752,6 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
     r.notes = [r._storage.join('\n'), r.notes].filter(Boolean).join('\n');
     delete r._storage;
   }
-  if (!r.description) r.description = makeDescription(r);
   if (r._more) {
     r.notes = [r.notes, 'Let op: op de foto of in het document stond nog een recept. Importeer dat apart.'].filter(Boolean).join('\n');
     delete r._more;

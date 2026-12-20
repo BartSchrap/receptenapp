@@ -11,6 +11,7 @@ import { renderImport, takeImportDraft } from './import.js';
 import { getSettings, saveSettings } from './importers.js';
 import { AI_MODELS, aiTestKey } from './ai.js';
 import { editImage } from './imageedit.js';
+import { isGeneratedDescription } from './parse.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
   'Nagerecht', 'Gebak', 'Brood', 'Snack', 'Saus', 'Drank'];
@@ -340,6 +341,7 @@ async function renderDetail(id) {
     <article class="page detail">
       ${r.photo ? `<img class="hero" src="${r.photo}" alt="${esc(r.title)}">` : ''}
       ${r.rating ? `<p>${stars(r.rating)}</p>` : ''}
+      ${r.description && !isGeneratedDescription(r.description) ? `<div class="description">${r.description.split(/\n+/).map(par => `<p>${esc(par)}</p>`).join('')}</div>` : ''}
       <dl class="meta">${meta.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
       ${(r.diet || []).length || (r.tags || []).length ? `<div class="chips">
         ${(r.diet || []).map(d => `<span class="chip diet">${esc(d)}</span>`).join('')}
@@ -429,6 +431,7 @@ async function renderEdit(id, draft = null) {
       ${draft ? `<div class="full import-banner">Geïmporteerd recept. ${draft._unsure ? 'Ingrediënten en bereiding waren niet goed te onderscheiden, dus alle tekst staat nu bij de bereiding. Verplaats de ingrediënten naar het ingrediëntenveld. ' : ''}Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
       ${!existing && !draft ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het</a>.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
+      <label class="full">Beschrijving <small>(inleiding of verhaal bij het recept)</small><textarea name="description" rows="4" placeholder="Waar komt het recept vandaan, wat maakt het bijzonder…">${esc(isGeneratedDescription(r.description) ? '' : (r.description || ''))}</textarea></label>
 
       <div class="full photo-field">
         <div class="photo-preview" id="photo-preview">${photo ? `<img src="${photo}" alt="">` : '<span>Geen foto</span>'}</div>
@@ -569,6 +572,7 @@ async function renderEdit(id, draft = null) {
     const recipe = {
       ...r,
       title: fd.get('title').trim(),
+      description: fd.get('description').trim(),
       photo,
       category: fd.get('category').trim(),
       cuisine: fd.get('cuisine').trim(),
