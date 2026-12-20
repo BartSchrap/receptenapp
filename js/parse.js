@@ -392,7 +392,7 @@ function joinWrapped(lines, kind) {
     const prev = out[out.length - 1];
     if (prev !== undefined) {
       const isNewItem = NUMBERED_RE.test(line) || BULLET_RE.test(line) || /:\s*$/.test(prev);
-      if (kind === 'steps' && !isNewItem && !/[.!?:)]$/.test(prev) && /^[a-zà-ÿ(,0-9]/.test(line)) {
+      if (kind === 'steps' && !isNewItem && !/[.!?:)]$/.test(prev) && /^[a-zà-ÿ(,0-9½¼¾⅓⅔]/.test(line)) {
         out[out.length - 1] = (prev.endsWith('-') ? prev.slice(0, -1) : prev + ' ') + line;
         continue;
       }
@@ -576,6 +576,16 @@ export function parseRecipeText(text, { fallbackTitle = '', headers = null } = {
       break;
     }
     if (sec) {
+      // Een eerste genummerde stap die (door de opmaak) net boven de bereidingskop belandde, hoort bij de stappen.
+      if (sec.name === 'steps' && current === 'ingredients') {
+        const carry = [];
+        const ing = sections.ingredients;
+        while (ing.length && (!ing[ing.length - 1] || (NUMBERED_RE.test(ing[ing.length - 1]) && ing[ing.length - 1].length > 40))) {
+          const l = ing.pop();
+          if (l) carry.unshift(l);
+        }
+        sections.steps.push(...carry);
+      }
       current = sec.name;
       sawHeader = true;
       if (sec.rest && current === 'ingredients') {
