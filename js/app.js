@@ -23,7 +23,7 @@ const app = document.getElementById('app');
 
 // Zoekstatus blijft bewaard als je naar een recept gaat en weer terugkomt.
 const searchState = {
-  q: '', category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [], sort: 'recent',
+  q: '', category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [], sort: 'name',
 };
 
 let recipesCache = null;
@@ -221,7 +221,7 @@ async function renderList() {
         <label>Dieet<select data-f="diet">${options(diets.length ? diets : DIETS, s.diet, 'Alle')}</select></label>
         <label>Moeilijkheid<select data-f="difficulty">${options(DIFFICULTIES, s.difficulty, 'Alle')}</select></label>
         <label>Sorteren<select data-f="sort">
-          ${[['recent', 'Laatst gewijzigd'], ['name', 'Naam (A-Z)'], ['time', 'Snelste eerst'], ['rating', 'Hoogste beoordeling'], ['cooked', 'Laatst gekookt']]
+          ${[['name', 'Naam (A-Z)'], ['recent', 'Laatst gewijzigd'], ['time', 'Snelste eerst'], ['rating', 'Hoogste beoordeling'], ['cooked', 'Laatst gekookt']]
             .map(([v, l]) => `<option value="${v}" ${s.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
         <label class="check"><input type="checkbox" data-f="favorites" ${s.favorites ? 'checked' : ''}> Alleen favorieten</label>
