@@ -346,6 +346,33 @@ async function push(uid) {
   }
 }
 
+// ---------- Inloggen via de link in de e-mail ----------
+// Supabase stuurt je na het klikken terug met #access_token=...&refresh_token=...
+// (of #error=...). Dat moet weg zijn voordat de router de hash leest.
+export let linkLoginError = '';
+(() => {
+  const h = location.hash.replace(/^#/, '');
+  if (!/(^|&)(access_token|error)=/.test(h)) return;
+  const p = new URLSearchParams(h);
+  history.replaceState(null, '', location.pathname + location.search + '#/instellingen');
+  if (p.get('error')) {
+    linkLoginError = /expired/i.test(p.get('error_code') || p.get('error_description') || '')
+      ? 'Deze inloglink is verlopen. Vraag hieronder een code aan.'
+      : (p.get('error_description') || 'Inloggen via de link is mislukt.').replace(/\+/g, ' ');
+    return;
+  }
+  const access = p.get('access_token'), refresh = p.get('refresh_token');
+  if (!access || !refresh) return;
+  fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${access}` } })
+    .then(r => r.ok ? r.json() : Promise.reject(new Error('Gebruiker ophalen mislukt')))
+    .then(user => {
+      storeSession({ access_token: access, refresh_token: refresh, expires_at: +p.get('expires_at') || 0, expires_in: +p.get('expires_in') || 3600, user });
+      emitStatus();
+      scheduleSync(100);
+    })
+    .catch(e => { linkLoginError = e.message; emitStatus(); });
+})();
+
 // ---------- Automatisch synchroniseren ----------
 
 window.addEventListener('online', () => scheduleSync(500));
