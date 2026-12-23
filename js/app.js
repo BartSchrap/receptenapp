@@ -185,6 +185,18 @@ function stars(n) {
 // Selecteren om meerdere recepten tegelijk te delen: null = uit, anders de gekozen ids.
 let selection = null;
 
+// Weergave van het overzicht: 'cards' (kaartjes) of 'list' (compacte lijst), onthouden per apparaat.
+function getListView() {
+  try { return localStorage.getItem('listView') === 'list' ? 'list' : 'cards'; } catch (e) { return 'cards'; }
+}
+
+function viewToggle(view) {
+  return `<div class="view-toggle" role="group" aria-label="Weergave">
+    ${[['cards', 'Kaartjes'], ['list', 'Lijst']].map(([v, l]) =>
+      `<button type="button" data-view="${v}" aria-pressed="${v === view}">${l}</button>`).join('')}
+  </div>`;
+}
+
 function recipeCard({ r, where }) {
   const t = totalTime(r);
   const foreign = cloud.isForeign(r);
@@ -286,6 +298,7 @@ async function renderList() {
 
   const results = app.querySelector('#results');
   let visible = [];
+  let view = getListView();
   const draw = () => {
     if (!all.length) {
       results.innerHTML = `
@@ -305,8 +318,8 @@ async function renderList() {
     const list = filterRecipes(all);
     visible = list.map(x => x.r);
     results.innerHTML = `
-      <p class="count">${list.length} ${list.length === 1 ? 'recept' : 'recepten'}${list.length !== all.length ? ` van ${all.length}` : ''}</p>
-      ${list.length ? `<div class="grid">${list.map(recipeCard).join('')}</div>` : '<p class="empty">Geen recepten gevonden. Probeer een ander zoekwoord of wis de filters.</p>'}`;
+      <div class="list-head"><p class="count">${list.length} ${list.length === 1 ? 'recept' : 'recepten'}${list.length !== all.length ? ` van ${all.length}` : ''}</p>${viewToggle(view)}</div>
+      ${list.length ? `<div class="grid ${view === 'list' ? 'as-list' : ''}">${list.map(recipeCard).join('')}</div>` : '<p class="empty">Geen recepten gevonden. Probeer een ander zoekwoord of wis de filters.</p>'}`;
   };
   draw();
   const bar = app.querySelector('#select-bar');
@@ -341,6 +354,14 @@ async function renderList() {
   if (selection) { if (selBtn) selBtn.classList.add('active'); draw(); updateBar(); }
 
   results.addEventListener('click', async e => {
+    const viewBtn = e.target.closest('[data-view]');
+    if (viewBtn) {
+      view = viewBtn.dataset.view;
+      try { localStorage.setItem('listView', view); } catch (err) { /* */ }
+      draw();
+      results.querySelector(`[data-view="${view}"]`).focus({ preventScroll: true });
+      return;
+    }
     if (selection) {
       const wrap = e.target.closest('.card-wrap');
       if (!wrap) return;
