@@ -140,6 +140,9 @@ select { -webkit-appearance: none; appearance: none; background-image: linear-gr
   background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
   border: 1px solid var(--line); color: inherit; text-decoration: none;
 }
+.card-wrap { position: relative; display: flex; min-width: 0; }
+.card-wrap .card { flex: 1; min-width: 0; }
+.card-delete { position: absolute; top: 8px; left: 8px; }
 .card:active { transform: scale(.99); }
 .card-img { position: relative; aspect-ratio: 4 / 3; background: var(--accent-soft); }
 .card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }

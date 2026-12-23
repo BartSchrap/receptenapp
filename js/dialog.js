@@ -15,7 +15,8 @@ export function confirmDialog(message, { ok = 'OK', cancel = 'Annuleren', danger
         </div>
       </div>`;
     const done = v => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
-    const onKey = e => { if (e.key === 'Escape') done(false); if (e.key === 'Enter') done(true); };
+    // Enter werkt vanzelf op de knop met de focus, dus op Annuleren annuleert het ook echt.
+    const onKey = e => { if (e.key === 'Escape') done(false); };
     overlay.addEventListener('click', e => {
       if (e.target === overlay) return done(false);
       const b = e.target.closest('[data-r]');
