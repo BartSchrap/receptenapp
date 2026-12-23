@@ -3,7 +3,9 @@
 
 import { esc, resizeImage, ensureDecodable } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported, recipeFromSchema } from './parse.js';
-import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes } from './importers.js';
+import { fetchPage, fetchImageAsPhoto, ocrUpright, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes, uprightImages, ocrHandwriting } from './importers.js';
+import { getAllRecipes } from './db.js';
+import { ownRecipeWords } from './handwriting.js';
 import { aiAvailable, aiExtract } from './ai.js';
 import { editImage } from './imageedit.js';
 import { bookmarkletUrl, readBookmarkData } from './bookmarklet.js';
@@ -98,6 +100,7 @@ export function renderImport(app, header, initialTab) {
         </div>
         <div class="thumbs" id="thumbs"></div>
         <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>
+        <label class="check hand-choice" id="hand-wrap" hidden><input type="checkbox" id="hand"> <span>Handgeschreven recept <small class="muted">(eenmalig ongeveer 40 MB laden)</small></span></label>
         <fieldset class="layout-choice" id="layout-wrap" hidden>
           <legend>Indeling van de foto</legend>
           <label class="check"><input type="radio" name="layout" value="auto" checked> Automatisch</label>
@@ -130,6 +133,7 @@ export function renderImport(app, header, initialTab) {
         <label class="full">Links <small>(één per regel)</small><textarea id="bulk-links" rows="4" placeholder="https://www.24kitchen.nl/recepten/...&#10;https://www.leukerecepten.nl/recepten/..."></textarea></label>
         <p class="actions"><button class="btn" id="bulk-add-links" type="button">Links toevoegen</button></p>
         <p class="muted">Eén foto is één recept; staat een recept op twee foto's, gebruik dan "Foto of scan". Een document met meerdere recepten wordt automatisch opgesplitst.</p>
+        <label class="check"><input type="checkbox" id="bulk-hand"> De foto's zijn handgeschreven recepten</label>
         <label class="check"><input type="checkbox" id="bulk-skip" checked> Recepten die er al zijn overslaan (zelfde titel of link)</label>
         <ul class="bulk-list" id="bulk-list"></ul>
         <p class="actions" id="bulk-actions">
@@ -152,6 +156,8 @@ export function renderImport(app, header, initialTab) {
       <section class="review" id="review" hidden>
         <h2>Gevonden tekst</h2>
         <p class="muted">Controleer de tekst en haal weg wat niet bij het recept hoort. Het woord "Ingrediënten" of "Bereiding" op een eigen regel geldt als kopje: wat eronder staat wordt de ingrediëntenlijst of de bereiding.</p>
+        <div class="unsure" id="unsure" hidden></div>
+        <div class="review-photos" id="review-photos" hidden></div>
         <textarea id="review-text" rows="14"></textarea>
         <div class="photo-pick" id="photo-pick" hidden>
           <h3>Receptfoto</h3>
@@ -190,7 +196,7 @@ export function renderImport(app, header, initialTab) {
     const box = $('#use-ai');
     return !!(box && box.checked);
   };
-  if ($('#use-ai')) $('#use-ai').onchange = e => localStorage.setItem('useAi', e.target.checked ? '1' : '0');
+  if ($('#use-ai')) $('#use-ai').onchange = e => { localStorage.setItem('useAi', e.target.checked ? '1' : '0'); drawPhotoOptions(); };
 
   function setStatus(msg) {
     statusEl.hidden = !msg;
@@ -221,6 +227,8 @@ export function renderImport(app, header, initialTab) {
     reviewContext = ctx;
     reviewText.value = text;
     $('#photo-pick').hidden = true;
+    $('#unsure').hidden = true;
+    $('#review-photos').hidden = true;
     reviewEl.hidden = false;
     reviewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -286,11 +294,16 @@ export function renderImport(app, header, initialTab) {
 
   // ---------- Foto's ----------
   const thumbs = $('#thumbs');
+  function drawPhotoOptions() {
+    $('#hand-wrap').hidden = !photos.length || useAi();
+    $('#layout-wrap').hidden = !photos.length || useAi() || $('#hand').checked;
+  }
+  $('#hand').onchange = drawPhotoOptions;
   function drawThumbs() {
     thumbs.innerHTML = photos.map((f, i) => `<figure><button type="button" class="thumb-edit" data-edit="${i}" aria-label="Foto ${i + 1} bijsnijden of draaien"><img src="${URL.createObjectURL(f)}" alt=""><span>✎ Bewerk</span></button><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
     $('#thumbs-hint').hidden = !photos.length;
     $('#ocr-go').disabled = !photos.length;
-    $('#layout-wrap').hidden = !photos.length || useAi();
+    drawPhotoOptions();
   }
   thumbs.onclick = async e => {
     const i = e.target.closest('[data-rm]')?.dataset.rm;
@@ -323,6 +336,25 @@ export function renderImport(app, header, initialTab) {
   };
   $('#pick').onchange = e => { addPhotos(e.target.files); e.target.value = ''; };
 
+  // Handschrift: de foto komt naast de tekst te staan, met een lijst van woorden om na te kijken.
+  async function importHandwriting(files, ctx) {
+    files = await uprightImages(files, setStatus);
+    const { text, unsure } = await ocrHandwriting(files, setStatus, { ownWords: ownRecipeWords(await getAllRecipes()) });
+    if (!text.trim()) throw new Error('Er is geen tekst gevonden op de foto. Probeer een scherpere foto, recht van boven en met goed licht.');
+    showReview(text, ctx);
+    const box = $('#unsure');
+    box.hidden = false;
+    box.innerHTML = `<p><b>Handschrift lezen gaat niet foutloos.</b> Vergelijk de tekst met de foto, en let vooral op de hoeveelheden.</p>
+      ${unsure.length ? `<p>Hier twijfelt de app over:</p><ul>${unsure.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
+    const ph = $('#review-photos');
+    ph.hidden = false;
+    ph.innerHTML = files.map((f, i) => `<img src="${URL.createObjectURL(f)}" alt="Foto ${i + 1} van het handgeschreven recept">`).join('');
+    // Geen voorstel voor een receptfoto: op een receptkaartje staat meestal geen gerecht. Zelf uitsnijden kan wel.
+    $('#photo-pick').hidden = false;
+    cutSource = { file: files[0], crop: null };
+    showPickedPhoto(ctx);
+  }
+
   async function importImages(files, ctx = {}) {
     if (useAi()) {
       setStatus('Foto\'s voorbereiden…');
@@ -330,8 +362,11 @@ export function renderImport(app, header, initialTab) {
       for (const f of files.slice(0, 8)) images.push(await imageToBase64(f));
       return finishWithAi({ images }, ctx);
     }
+    if (tab === 'foto' && $('#hand').checked) return importHandwriting(files, ctx);
     const layout = app.querySelector('input[name=layout]:checked')?.value || 'auto';
-    const text = await ocrImages(files, setStatus, { layout });
+    const res = await ocrUpright(files, setStatus, { layout });
+    const text = res.text;
+    files = res.files;
     if (!text.trim()) throw new Error('Er is geen tekst gevonden op de foto. Probeer een scherpere foto, recht van boven en met goed licht.');
     showReview(text, ctx);
     await offerPhotoCut(files, ctx);
@@ -529,7 +564,7 @@ export function renderImport(app, header, initialTab) {
     if (links) $('#bulk-add-links').click();
     setError('');
     $('#bulk-stop').textContent = 'Stoppen na dit recept';
-    await runBulk({ useAi: useAi(), skipDuplicates: $('#bulk-skip').checked });
+    await runBulk({ useAi: useAi(), skipDuplicates: $('#bulk-skip').checked, handwritten: $('#bulk-hand').checked });
   };
 
   // ---------- Slepen en plakken van afbeeldingen/bestanden ----------

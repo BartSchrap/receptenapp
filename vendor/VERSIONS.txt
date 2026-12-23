@@ -2,3 +2,5 @@ tesseract.js 7.0.0, tesseract.js-core 7.0.0 (lstm), nld traineddata 4.0.0_best_i
 pdfjs-dist 4.10.38 (Apache-2.0)
 ppu-paddle-ocr 6.12.0 (MIT) + ppu-ocv, gebundeld met esbuild; onnxruntime-web 1.31.1 wasm (MIT); PP-OCRv6 tiny det/rec + dict (Apache-2.0, PaddleOCR) via ppu-paddle-ocr-models
 heic-to 1.6.7 (LGPL-3.0, libheif), ongewijzigd, voor HEIC-foto's in browsers zonder HEIC-ondersteuning
+PP-OCRv6 small rec + ppocrv6_dict (Apache-2.0, PaddleOCR) via ppu-paddle-ocr-models: alleen voor handgeschreven recepten
+woorden/nl.txt.gz: OpenTaal-woordenlijst (BSD / CC BY 3.0, https://github.com/OpenTaal/opentaal-wordlist), alleen woorden in kleine letters van 2 t/m 14 tekens

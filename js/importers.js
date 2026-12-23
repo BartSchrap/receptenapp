@@ -3,6 +3,7 @@
 
 import { resizeImage, ensureDecodable } from './util.js';
 import { layoutText } from './ocrlayout.js';
+import { handwritingText, makeLexicon } from './handwriting.js';
 
 // ---------- Webpagina's ophalen ----------
 
@@ -270,10 +271,15 @@ function splitForOcr(canvas, layout) {
 // PaddleOCR (PP-OCRv6 tiny) draait via ONNX Runtime in de browser. Het herkent foto's van schermen,
 // scheve pagina's en kookboeken veel beter dan Tesseract. Lukt het laden niet (oud apparaat), dan valt
 // de app terug op Tesseract.
-let paddleLoading = null;
-function getPaddle() {
-  if (!paddleLoading) {
-    paddleLoading = (async () => {
+// Voor handschrift is er een groter leesmodel (21 MB), dat alleen geladen wordt als je dat kiest.
+const PADDLE_MODELS = {
+  print: ['PP-OCRv6_tiny_rec.ort', 'ppocrv6_tiny_dict.txt'],
+  hand: ['PP-OCRv6_small_rec.ort', 'ppocrv6_dict.txt'],
+};
+const paddleLoading = {};
+function getPaddle(kind = 'print') {
+  if (!paddleLoading[kind]) {
+    paddleLoading[kind] = (async () => {
       const mod = await import(vendorUrl('paddle/paddle-ocr.js'));
       mod.ort.env.wasm.wasmPaths = vendorUrl('paddle/');
       if (!self.crossOriginIsolated) mod.ort.env.wasm.numThreads = 1;
@@ -283,7 +289,7 @@ function getPaddle() {
         return res.arrayBuffer();
       };
       const [detection, recognition, charactersDictionary] = await Promise.all([
-        get('PP-OCRv6_tiny_det.ort'), get('PP-OCRv6_tiny_rec.ort'), get('ppocrv6_tiny_dict.txt'),
+        get('PP-OCRv6_tiny_det.ort'), ...PADDLE_MODELS[kind].map(get),
       ]);
       const svc = new mod.PaddleOcrService({
         model: { detection, recognition, charactersDictionary },
@@ -291,19 +297,112 @@ function getPaddle() {
       });
       await svc.initialize();
       return svc;
-    })().catch(e => { paddleLoading = null; throw e; });
+    })().catch(e => { delete paddleLoading[kind]; throw e; });
   }
-  return paddleLoading;
+  return paddleLoading[kind];
 }
 
 // Tekstkaders van de laatste herkenning, per foto (in fracties van de foto), om een receptfoto voor te stellen.
 export let lastTextBoxes = [];
+
+// Lag een foto bij de laatste herkenning op zijn kant? (per foto)
+export let lastSideways = [];
+
+async function readLines(svc, canvas) {
+  const r = await svc.recognize(canvas, { flatten: true });
+  return { r, items: Array.isArray(r) ? r : (r.results || r.lines?.flat() || []) };
+}
+
+function turnCanvas(src, quarter) {
+  const c = document.createElement('canvas');
+  const side = quarter % 2 !== 0;
+  c.width = side ? src.height : src.width;
+  c.height = side ? src.width : src.height;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(quarter * Math.PI / 2);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
+
+// Ligt de foto op zijn kant? Dan zijn de meeste tekstregels hoger dan breed.
+export function isSideways(items) {
+  const long = items.filter(it => it.box && Math.max(it.box.width, it.box.height) > Math.min(it.box.width, it.box.height) * 2);
+  return long.length >= 3 && long.filter(it => it.box.height > it.box.width).length > long.length * 0.6;
+}
+
+const readScore = items => items.reduce((n, it) => n + (it.confidence || 0) ** 2 * String(it.text || '').replace(/[^\p{L}\d]/gu, '').length, 0);
+
+// Aantal kwartslagen (met de klok mee) waarmee de foto rechtop komt: 0, 1 of 3.
+async function findTurn(svc, canvas, items) {
+  if (!isSideways(items)) return 0;
+  const right = readScore((await readLines(svc, turnCanvas(canvas, 1))).items);
+  const left = readScore((await readLines(svc, turnCanvas(canvas, 3))).items);
+  return right >= left ? 1 : 3;
+}
+
+// Zet foto's die op hun kant liggen rechtop. Geeft dezelfde bestanden terug als dat niet nodig is.
+export async function uprightImages(files, onStatus = () => {}) {
+  const out = [];
+  for (const f of files) {
+    try {
+      onStatus('Kijken of de foto rechtop staat…');
+      const svc = await getPaddle('print');
+      const canvas = await prepareForOcr(f, { plain: true });
+      const turn = canvas ? await findTurn(svc, canvas, (await readLines(svc, canvas)).items) : 0;
+      if (!turn) { out.push(f); continue; }
+      const blob = await new Promise(res => turnCanvas(canvas, turn).toBlob(res, 'image/jpeg', 0.92));
+      out.push(new File([blob], (f.name || 'foto').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }));
+    } catch (e) {
+      console.warn('Draaien mislukt', e);
+      out.push(f);
+    }
+  }
+  return out;
+}
+
+// Woordenlijst om leesfouten in handschrift te herkennen (OpenTaal, ingepakt).
+let wordsLoading = null;
+function getKnownWords() {
+  if (!wordsLoading) {
+    wordsLoading = (async () => {
+      const res = await fetch(vendorUrl('woorden/nl.txt.gz'));
+      if (!res.ok || typeof DecompressionStream === 'undefined') throw new Error('Woordenlijst niet beschikbaar');
+      const text = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).text();
+      return new Set(text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').split('\n'));
+    })().catch(e => { wordsLoading = null; throw e; });
+  }
+  return wordsLoading;
+}
+
+// Leest foto's van handgeschreven recepten. Geeft { text, unsure } terug; unsure zijn de woorden om na te kijken.
+export async function ocrHandwriting(files, onStatus = () => {}, { ownWords = [] } = {}) {
+  onStatus('Handschriftherkenning laden (eenmalig ongeveer 40 MB)…');
+  const svc = await getPaddle('hand');
+  const known = await getKnownWords().catch(e => { console.warn(e); return null; });
+  const lex = makeLexicon({ known, own: ownWords });
+  const texts = [];
+  const unsure = [];
+  lastTextBoxes = [];
+  for (let i = 0; i < files.length; i++) {
+    onStatus(`Handschrift lezen${files.length > 1 ? ` (foto ${i + 1} van ${files.length})` : ''}…`);
+    const canvas = await prepareForOcr(files[i], { plain: true });
+    if (!canvas) throw new Error('Deze afbeelding kan niet worden geopend.');
+    const { items } = await readLines(svc, canvas);
+    lastTextBoxes[i] = items.filter(it => it.box).map(({ box: b }) => ({ x0: b.x / canvas.width, y0: b.y / canvas.height, x1: (b.x + b.width) / canvas.width, y1: (b.y + b.height) / canvas.height }));
+    const res = handwritingText(items.filter(it => it.box), lex);
+    if (res.text) texts.push(res.text);
+    unsure.push(...res.unsure);
+  }
+  return { text: texts.join('\n\n'), unsure: [...new Set(unsure)] };
+}
 
 async function ocrImagesPaddle(files, onStatus, layout) {
   onStatus('Tekstherkenning laden (eenmalig ongeveer 21 MB)…');
   const svc = await getPaddle();
   const texts = [];
   lastTextBoxes = [];
+  lastSideways = [];
   for (let i = 0; i < files.length; i++) {
     const canvas = await prepareForOcr(files[i], { plain: true });
     if (!canvas) throw new Error('Deze afbeelding kan niet worden geopend.');
@@ -316,8 +415,8 @@ async function ocrImagesPaddle(files, onStatus, layout) {
       if (files.length > 1) bits.push(`foto ${i + 1} van ${files.length}`);
       if (parts.length > 1) bits.push(p === 0 ? 'linkerpagina' : 'rechterpagina');
       onStatus(`Tekst herkennen${bits.length ? ` (${bits.join(', ')})` : ''}…`);
-      const r = await svc.recognize(parts[p], { flatten: true });
-      const items = Array.isArray(r) ? r : (r.results || r.lines?.flat() || []);
+      const { r, items } = await readLines(svc, parts[p]);
+      if (isSideways(items)) lastSideways[i] = true;
       for (const it of items) {
         const b = it.box;
         if (b && (it.confidence || 0) > 0.5) boxes.push({ x0: (b.x + offset) / canvas.width, y0: b.y / canvas.height, x1: (b.x + offset + b.width) / canvas.width, y1: (b.y + b.height) / canvas.height });
@@ -330,7 +429,18 @@ async function ocrImagesPaddle(files, onStatus, layout) {
   return texts.filter(Boolean).join('\n\n');
 }
 
+// Gedrukte tekst lezen, en een foto die op zijn kant ligt eerst rechtop zetten.
+// Geeft { text, files } terug; files zijn de (eventueel gedraaide) foto's.
+export async function ocrUpright(files, onStatus = () => {}, opts = {}) {
+  const text = await ocrImages(files, onStatus, opts);
+  if (!lastSideways.some(Boolean)) return { text, files };
+  const turned = await uprightImages(files, onStatus);
+  if (turned.every((f, i) => f === files[i])) return { text, files };
+  return { text: await ocrImages(turned, onStatus, opts), files: turned };
+}
+
 export async function ocrImages(files, onStatus = () => {}, { layout = 'auto' } = {}) {
+  lastSideways = [];
   const engine = (window.__ocrOpts && window.__ocrOpts.engine) || 'paddle';
   if (engine === 'paddle') {
     try {
