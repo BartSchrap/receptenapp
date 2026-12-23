@@ -450,3 +450,13 @@ body.no-scroll { overflow: hidden; }
   .import-check { background: #1f2d3d; }
   .import-check.warn { background: #3a2c14; }
 }
+
+/* Handgeschreven recepten */
+.hand-choice { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.hand-choice input { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent); flex: none; }
+.unsure { border: 1px solid #c77700; border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
+.unsure p { margin: 0 0 6px; }
+.unsure ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.unsure li { border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; font-size: .9rem; }
+.review-photos { max-height: 60vh; overflow: auto; border-radius: var(--radius); margin: 0 0 12px; }
+.review-photos img { display: block; width: 100%; }
