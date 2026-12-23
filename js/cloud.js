@@ -127,8 +127,12 @@ export async function logout() {
       method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${s.access_token}` },
     }).catch(() => {});
   }
-  // De recepten blijven op dit apparaat staan; alleen de koppeling verdwijnt.
+  // Je eigen recepten blijven op dit apparaat staan; recepten van anderen gaan weg.
+  const uid = s ? s.user.id : '';
+  for (const r of await db.getAllRecipes()) if (r.ownerId && r.ownerId !== uid) await db.deleteSilently(r.id);
   for (const k of Object.values(K)) localStorage.removeItem(k);
+  localStorage.removeItem(PEOPLE);
+  window.dispatchEvent(new CustomEvent('recipes-synced', { detail: { count: 1 } }));
   emitStatus();
 }
 
@@ -146,8 +150,11 @@ async function api(path, { method = 'GET', body, headers = {}, raw = false } = {
     const t = await res.text().catch(() => '');
     let msg = t;
     try { const j = JSON.parse(t); msg = j.message || j.error || t; } catch (e) { /* */ }
-    if (/relation .*recipes.* does not exist|Could not find the table/i.test(msg)) msg = 'De database is nog niet ingericht (het SQL-script is nog niet uitgevoerd).';
-    throw new Error(msg || `Fout ${res.status}`);
+    if (/circle|invite|recipe_shares|create_circle/i.test(msg) && /does not exist|Could not find/i.test(msg)) msg = 'Kringen zijn nog niet ingericht in de database (SQL-script van stap 2).';
+    else if (/relation .*recipes.* does not exist|Could not find the table/i.test(msg)) msg = 'De database is nog niet ingericht (het SQL-script is nog niet uitgevoerd).';
+    const err = new Error(msg || `Fout ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   if (raw) return res;
   const text = await res.text();
@@ -278,7 +285,7 @@ async function runSync() {
     const local = await db.getAllRecipes();
     const onlyLocal = [];
     for (const r of local) {
-      if (remoteIds.has(r.id)) continue;
+      if (remoteIds.has(r.id) || r.ownerId) continue;
       if (remoteKeys.has(sameRecipeKey(r))) { await db.deleteSilently(r.id); changed.count++; continue; } // staat al in je account
       onlyLocal.push(r.id);
     }
@@ -290,6 +297,7 @@ async function runSync() {
   }
 
   await push(uid);
+  try { changed.count += await pullShared(uid); } catch (e) { if (e.status !== 404) throw e; } // 404: stap 2 nog niet ingericht
   if (changed.count) window.dispatchEvent(new CustomEvent('recipes-synced', { detail: { count: changed.count } }));
 }
 
@@ -361,7 +369,8 @@ async function push(uid) {
   }
   // Nieuwe en gewijzigde recepten
   for (const id of readSet(K.dirty)) {
-    const r = await db.getRecipe(id);
+    let r = await db.getRecipe(id);
+    if (r && r.ownerId && r.ownerId !== uid) r = null; // recept van iemand anders: alleen lokaal (favoriet e.d.)
     if (r) {
       if (r.photo) {
         if (await uploadPhoto(uid, r)) await db.putSilently(r);
@@ -371,15 +380,182 @@ async function push(uid) {
         await db.putSilently(r);
       }
       const { photo, ...data } = r;
-      await api('/rest/v1/recipes?on_conflict=id', {
-        method: 'POST',
-        body: [{ id: r.id, owner_id: uid, data, deleted: false }],
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      });
+      try {
+        await api('/rest/v1/recipes?on_conflict=id', {
+          method: 'POST',
+          body: [{ id: r.id, owner_id: uid, data, deleted: false }],
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        });
+      } catch (e) {
+        // Iemand anders heeft al een recept met dit id (bijv. een voorbeeldrecept): geef het een nieuw id.
+        if (!/row-level security/i.test(e.message)) throw e;
+        const fresh = { ...r, id: db.newId() };
+        delete fresh.photoPath; delete fresh.photoSig;
+        await db.deleteSilently(r.id);
+        await db.putSilently(fresh);
+        const d = readSet(K.dirty); d.add(fresh.id); writeSet(K.dirty, d);
+        again = true;
+      }
     }
     const rest = readSet(K.dirty); rest.delete(id); writeSet(K.dirty, rest);
     emitStatus();
   }
+}
+
+// ---------- Gedeelde recepten ophalen ----------
+
+const PEOPLE = 'sync:people'; // { users: {id: naam}, circles: {id: naam} }
+export function people() { return readJson(PEOPLE, { users: {}, circles: {} }); }
+export function myId() { const s = getSession(); return s ? s.user.id : ''; }
+export function isForeign(r) { return !!(r && r.ownerId && r.ownerId !== myId()); }
+export function ownerName(r) { return (r && r.ownerId && people().users[r.ownerId]) || 'iemand anders'; }
+
+async function refreshPeople() {
+  const rows = await api('/rest/v1/circle_members?select=circle_id,user_id,display_name,circles(name)');
+  const p = { users: {}, circles: {} };
+  for (const m of rows) {
+    if (m.display_name) p.users[m.user_id] = m.display_name;
+    if (m.circles) p.circles[m.circle_id] = m.circles.name;
+  }
+  writeJson(PEOPLE, p);
+  return p;
+}
+
+async function pullShared(uid) {
+  await refreshPeople();
+  const remote = new Map();
+  for (let offset = 0; ; offset += 500) {
+    const rows = await api(`/rest/v1/recipes?select=id,updated_at,owner_id&owner_id=neq.${uid}&deleted=is.false&order=id.asc&limit=500&offset=${offset}`);
+    for (const r of rows) remote.set(r.id, r);
+    if (rows.length < 500) break;
+  }
+  let count = 0;
+  const local = new Map((await db.getAllRecipes()).filter(r => r.ownerId && r.ownerId !== uid).map(r => [r.id, r]));
+  // Niet meer gedeeld (of kring verlaten): weg van dit apparaat.
+  for (const [id] of local) if (!remote.has(id)) { await db.deleteSilently(id); count++; }
+  const todo = [...remote.values()].filter(r => { const l = local.get(r.id); return !l || l._remoteUpdatedAt !== r.updated_at; });
+  for (let i = 0; i < todo.length; i += 50) {
+    const ids = todo.slice(i, i + 50).map(r => `"${r.id.replace(/"/g, '')}"`).join(',');
+    const rows = await api(`/rest/v1/recipes?select=id,data,owner_id,updated_at&id=in.(${encodeURIComponent(ids)})`);
+    for (const row of rows) {
+      const l = local.get(row.id) || await db.getRecipe(row.id);
+      const r = { ...row.data, id: row.id, ownerId: row.owner_id, _remoteUpdatedAt: row.updated_at };
+      // Persoonlijke dingen blijven van jou.
+      r.favorite = l ? !!l.favorite : false;
+      r.lastCooked = l ? l.lastCooked : undefined;
+      if (r.photoPath) {
+        if (l && l.photo && l.photoPath === r.photoPath) r.photo = l.photo;
+        else { try { r.photo = await downloadPhoto(r.photoPath); } catch (e) { r.photo = ''; } }
+      } else r.photo = '';
+      await db.putSilently(r);
+      count++;
+    }
+  }
+  return count;
+}
+
+// ---------- Kringen ----------
+
+const rpc = (name, args) => api(`/rest/v1/rpc/${name}`, { method: 'POST', body: args });
+const q = v => encodeURIComponent(v);
+
+export function myName() { return localStorage.getItem('cloud:name') || ''; }
+export function setMyName(n) { localStorage.setItem('cloud:name', n.trim()); }
+
+export async function listCircles() {
+  const uid = myId();
+  const mine = await api(`/rest/v1/circle_members?select=circle_id,role,circles(name)&user_id=eq.${uid}`);
+  const all = await api('/rest/v1/circle_members?select=circle_id');
+  const counts = {};
+  for (const m of all) counts[m.circle_id] = (counts[m.circle_id] || 0) + 1;
+  return mine.map(m => ({ id: m.circle_id, name: m.circles ? m.circles.name : '?', role: m.role, members: counts[m.circle_id] || 1 }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+}
+
+export async function getCircle(cid) {
+  const [c] = await api(`/rest/v1/circles?select=id,name&id=eq.${q(cid)}`);
+  if (!c) return null;
+  const members = await api(`/rest/v1/circle_members?select=user_id,role,display_name,joined_at&circle_id=eq.${q(cid)}&order=joined_at.asc`);
+  const me = members.find(m => m.user_id === myId());
+  const admin = !!me && me.role === 'beheerder';
+  const invites = admin ? await api(`/rest/v1/invites?select=code,expires_at&circle_id=eq.${q(cid)}&expires_at=gt.${q(new Date().toISOString())}&order=created_at.desc`) : [];
+  const shares = await api(`/rest/v1/recipe_shares?select=recipe_id&circle_id=eq.${q(cid)}`);
+  return { ...c, members, admin, me, invites, recipeCount: shares.length };
+}
+
+export async function createCircle(name, displayName) {
+  setMyName(displayName);
+  const id = await rpc('create_circle', { circle_name: name, my_name: displayName });
+  await refreshPeople().catch(() => {});
+  return id;
+}
+export const renameCircle = (cid, name) => api(`/rest/v1/circles?id=eq.${q(cid)}`, { method: 'PATCH', body: { name }, headers: { Prefer: 'return=minimal' } });
+export async function deleteCircle(cid) {
+  await api(`/rest/v1/circles?id=eq.${q(cid)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  scheduleSync(0);
+}
+export const setRole = (cid, uid, role) => api(`/rest/v1/circle_members?circle_id=eq.${q(cid)}&user_id=eq.${q(uid)}`, { method: 'PATCH', body: { role }, headers: { Prefer: 'return=minimal' } });
+export async function setMyDisplayName(cid, name) {
+  setMyName(name);
+  await api(`/rest/v1/circle_members?circle_id=eq.${q(cid)}&user_id=eq.${q(myId())}`, { method: 'PATCH', body: { display_name: name }, headers: { Prefer: 'return=minimal' } });
+  await refreshPeople().catch(() => {});
+}
+export async function removeMember(cid, uid) { await rpc('remove_member', { c: cid, u: uid }); }
+export async function leaveCircle(cid) { await rpc('leave_circle', { c: cid }); scheduleSync(0); }
+
+export function inviteUrl(code) { return `${location.origin}${location.pathname}#/uitnodiging/${code}`; }
+export async function createInvite(cid) {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  const code = [...bytes].map(b => abc[b % abc.length]).join('');
+  await api('/rest/v1/invites', { method: 'POST', body: { circle_id: cid, code }, headers: { Prefer: 'return=minimal' } });
+  return code;
+}
+export const revokeInvite = code => api(`/rest/v1/invites?code=eq.${q(code)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+
+export async function inviteInfo(code) {
+  // Mag ook zonder account: dan zonder Authorization.
+  const token = isLoggedIn() ? await validToken().catch(() => null) : null;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/invite_info`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ invite_code: code }),
+  });
+  if (!res.ok) throw new Error('Uitnodiging ophalen mislukt');
+  return res.json();
+}
+export async function acceptInvite(code, displayName) {
+  setMyName(displayName);
+  const cid = await rpc('accept_invite', { invite_code: code, my_name: displayName });
+  await syncNow().catch(() => {});
+  return cid;
+}
+
+// Met welke kringen is dit (eigen) recept gedeeld?
+export async function getShares(recipeId) {
+  const rows = await api(`/rest/v1/recipe_shares?select=circle_id&recipe_id=eq.${q(recipeId)}`);
+  return rows.map(r => r.circle_id);
+}
+export async function setShares(recipeId, circleIds) {
+  // Het recept moet eerst in de cloud staan.
+  if (readSet(K.dirty).has(recipeId) || readSet(K.localOnly).has(recipeId)) {
+    const d = readSet(K.dirty); d.add(recipeId); writeSet(K.dirty, d);
+    const lo = readSet(K.localOnly); lo.delete(recipeId); writeSet(K.localOnly, lo);
+    await syncNow();
+  }
+  const now = new Set(await getShares(recipeId));
+  const want = new Set(circleIds);
+  const add = [...want].filter(c => !now.has(c));
+  const del = [...now].filter(c => !want.has(c));
+  if (add.length) await api('/rest/v1/recipe_shares', { method: 'POST', body: add.map(c => ({ recipe_id: recipeId, circle_id: c })), headers: { Prefer: 'return=minimal' } });
+  for (const c of del) await api(`/rest/v1/recipe_shares?recipe_id=eq.${q(recipeId)}&circle_id=eq.${q(c)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+}
+
+// Kopie van een gedeeld recept in je eigen verzameling.
+export async function copyToMine(r) {
+  const { ownerId, _remoteUpdatedAt, photoPath, photoSig, favorite, lastCooked, createdAt, updatedAt, ...rest } = r;
+  const note = `Kopie van het recept van ${ownerName(r)}.`;
+  return db.saveRecipe({ ...rest, id: db.newId(), notes: rest.notes ? `${rest.notes}\n\n${note}` : note });
 }
 
 // ---------- Inloggen via de link in de e-mail ----------

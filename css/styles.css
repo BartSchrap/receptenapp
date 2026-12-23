@@ -413,3 +413,16 @@ body.no-scroll { overflow: hidden; }
 /* ---------- Beschrijving ---------- */
 .detail .description { line-height: 1.55; margin: 0 0 1rem; }
 .detail .description p { margin: 0 0 .6rem; }
+
+/* Kringen en delen */
+.circle-list, .member-list, .invite-list { list-style: none; padding: 0; margin: 12px 0; }
+.circle-list li a { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; text-decoration: none; color: inherit; }
+.circle-list li a:hover { border-color: var(--accent); }
+.member-list li, .invite-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.member-list li:last-child, .invite-list li:last-child { border-bottom: 0; }
+.member-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.invite-url { width: 100%; font-size: .95rem; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.share-options { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
+.share-options label.check { display: flex; align-items: center; gap: 8px; font-size: 1.05rem; }
+.shared-note { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.card-source.shared-by { color: var(--accent); }
