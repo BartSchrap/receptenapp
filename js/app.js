@@ -179,6 +179,7 @@ function recipeCard({ r, where }) {
     ? `<img src="${r.photo}" alt="" loading="lazy">`
     : `<div class="placeholder" aria-hidden="true">${esc((r.title || '?').charAt(0).toUpperCase())}</div>`;
   return `
+    <div class="card-wrap">
     <a class="card" href="#/recept/${encodeURIComponent(r.id)}">
       <div class="card-img">${img}${r.favorite ? '<span class="fav-badge" aria-label="Favoriet">♥</span>' : ''}</div>
       <div class="card-body">
@@ -191,7 +192,9 @@ function recipeCard({ r, where }) {
         ${r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
         ${where && where.length && searchState.q ? `<div class="card-where">Gevonden in: ${esc(where.join(', '))}</div>` : ''}
       </div>
-    </a>`;
+    </a>
+    <button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">🗑</button>
+    </div>`;
 }
 
 async function renderList() {
@@ -258,6 +261,18 @@ async function renderList() {
       ${list.length ? `<div class="grid">${list.map(recipeCard).join('')}</div>` : '<p class="empty">Geen recepten gevonden. Probeer een ander zoekwoord of wis de filters.</p>'}`;
   };
   draw();
+  results.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-delete]');
+    if (!btn) return;
+    const i = all.findIndex(r => r.id === btn.dataset.delete);
+    if (i < 0 || !await confirmDelete(all[i])) return;
+    // Is het overzicht intussen opnieuw opgebouwd (bijv. na synchroniseren), teken dan het nieuwe.
+    if (!results.isConnected) { if (app.querySelector('#results')) renderList(); return; }
+    // Alleen de lijst opnieuw tekenen, zodat zoekopdracht, filters en scrollpositie blijven staan.
+    const at = all.findIndex(r => r.id === btn.dataset.delete);
+    if (at >= 0) all.splice(at, 1);
+    draw();
+  });
 
   const q = app.querySelector('#q');
   q.addEventListener('input', debounce(() => { s.q = q.value; draw(); }, 150));
@@ -401,13 +416,18 @@ async function renderDetail(id) {
   app.querySelector('#delete-top').onclick = del;
 }
 
-async function deleteWithConfirm(r) {
-  if (!await confirmDialog(`"${r.title}" definitief verwijderen? Dit kan niet ongedaan worden gemaakt.`, { ok: 'Verwijderen', danger: true })) return;
+// Vraagt om bevestiging en verwijdert het recept. Geeft terug of het verwijderd is.
+async function confirmDelete(r) {
+  if (!await confirmDialog(`"${r.title}" definitief verwijderen? Dit kan niet ongedaan worden gemaakt.`, { ok: 'Verwijderen', danger: true })) return false;
   await db.deleteRecipe(r.id);
   localStorage.removeItem('cook:' + r.id);
   invalidate();
   toast('Recept verwijderd');
-  location.hash = '#/';
+  return true;
+}
+
+async function deleteWithConfirm(r) {
+  if (await confirmDelete(r)) location.hash = '#/';
 }
 
 // ---------- Toevoegen en wijzigen ----------
