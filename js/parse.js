@@ -777,3 +777,36 @@ export function normalizeImported(r) {
   if (!out.servingsUnit) out.servingsUnit = 'personen';
   return out;
 }
+
+// Splitst een tekst met meerdere recepten (een Word-document of kookboekpagina met meer recepten).
+// Een nieuw recept begint bij een volgende ingrediëntenkop als er sinds de vorige ingrediëntenkop
+// een bereidingskop stond; de titel en korte regels (porties, tijd) vlak boven die kop horen erbij.
+export function splitRecipeTexts(text, { headers = null } = {}) {
+  setCustomHeaders(headers);
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  const starts = [0];
+  let sawIng = false, sawSteps = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) continue;
+    const sec = sectionOf(t);
+    if (!sec) continue;
+    if (sec.name === 'steps') { sawSteps = true; continue; }
+    if (sec.name !== 'ingredients') continue;
+    if (sawIng && sawSteps && !EQUIPMENT_RE.test(t.replace(/[\s:.]+$/, ''))) {
+      // Terug naar boven over de titel en korte regels (porties, tijd, gang).
+      let j = i - 1, b = i, seen = 0;
+      while (j > starts[starts.length - 1] && seen < 7) {
+        const l = lines[j].trim();
+        if (!l) { j--; continue; }
+        if (l.length > 80 || (/[.!?]$/.test(l) && !/\b(personen|porties|pers|min(uten)?|uur|stuks)\.?$/i.test(l)) || NUMBERED_RE.test(l) || STEP_VERB_RE.test(l) || sectionOf(l)) break;
+        b = j; seen++; j--;
+      }
+      starts.push(b);
+      sawSteps = false;
+    }
+    sawIng = true;
+  }
+  if (starts.length === 1) return [String(text || '')];
+  return starts.map((s, k) => lines.slice(s, starts[k + 1] ?? lines.length).join('\n').trim()).filter(Boolean);
+}

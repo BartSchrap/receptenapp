@@ -403,7 +403,7 @@ body.no-scroll { overflow: hidden; }
 .ie-hint { text-align: center; margin: 4px 0; color: #fff; opacity: .85; font-size: .9rem; }
 
 /* Bladwijzer-uitleg */
-.bookmark-help { margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--card, #fff); }
+.bookmark-help { margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--surface); }
 .bookmark-help summary { cursor: pointer; }
 .bookmark-help h4 { margin: 14px 0 4px; }
 .bookmark-help ol { padding-left: 1.3em; margin: 4px 0; }
@@ -426,3 +426,27 @@ body.no-scroll { overflow: hidden; }
 .share-options label.check { display: flex; align-items: center; gap: 8px; font-size: 1.05rem; }
 .shared-note { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .card-source.shared-by { color: var(--accent); }
+
+/* ---------- Bulkimport ---------- */
+.bulk-list { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .4rem; }
+.bulk-item { display: flex; align-items: center; gap: .6rem; padding: .5rem .7rem; border: 1px solid var(--line, #e5dcd4); border-radius: 10px; background: var(--surface); }
+.bulk-icon { width: 1.4rem; text-align: center; font-weight: 700; flex: none; }
+.bulk-icon .spinner { width: 1rem; height: 1rem; }
+.bulk-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bulk-name small { display: block; color: var(--muted); }
+.bulk-item.st-ok .bulk-icon { color: #2e7d32; }
+.bulk-item.st-check .bulk-icon { color: #c77700; }
+.bulk-item.st-fail .bulk-icon { color: #c62828; }
+.bulk-item.st-skip { opacity: .75; }
+.bulk-summary { padding: .8rem 1rem; border-radius: 10px; background: var(--accent-soft); }
+.import-badge { position: absolute; left: .5rem; bottom: .5rem; background: #2f6fb3; color: #fff; font-size: .75rem; font-weight: 700; padding: .15rem .5rem; border-radius: 999px; }
+.import-badge.check { background: #c77700; }
+.import-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem 1rem; margin: .5rem 0 1rem; border-radius: 10px; background: var(--accent-soft); }
+.import-notice .actions { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; }
+.import-check { padding: .7rem 1rem; margin: 0 0 1rem; border-radius: 10px; background: #e8f0f9; }
+.import-check.warn { background: #fdf0dc; }
+.import-check p { margin: .2rem 0; }
+@media (prefers-color-scheme: dark) {
+  .import-check { background: #1f2d3d; }
+  .import-check.warn { background: #3a2c14; }
+}

@@ -7,6 +7,7 @@ import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImage
 import { aiAvailable, aiExtract } from './ai.js';
 import { editImage } from './imageedit.js';
 import { bookmarkletUrl, readBookmarkData } from './bookmarklet.js';
+import { bulkState, addItems, removeItem, runBulk, stopBulk, summary, renderBulkItems } from './bulk.js';
 
 const DRAFT_KEY = 'importDraft';
 
@@ -35,6 +36,7 @@ const TABS = [
   ['foto', 'Foto of scan'],
   ['tekst', 'Tekst plakken'],
   ['bestand', 'Bestand'],
+  ['meerdere', 'Meerdere tegelijk'],
 ];
 
 let lastTab = 'link';
@@ -119,6 +121,23 @@ export function renderImport(app, header, initialTab) {
         <label class="btn big">📄 Bestand kiezen<input type="file" id="file" hidden
           accept=".docx,.odt,.pages,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/vnd.apple.pages,application/x-iwork-pages-sffpages,text/plain,text/html,image/*"></label>
         <p class="muted">Werkt met Word (.docx), OpenOffice en LibreOffice (.odt), Apple Pages (.pages), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
+      </section>
+
+      <section class="tab-panel" data-panel="meerdere">
+        <p>Importeer een hele stapel recepten in één keer: bestanden, foto's en links door elkaar. De recepten worden direct opgeslagen, zonder dat je ze eerst één voor één hoeft te controleren. In het overzicht krijgen ze de markering <b>Nieuw</b>, of <b>Nakijken</b> als de app twijfelt (bijvoorbeeld geen ingrediënten gevonden of een slecht leesbare foto).</p>
+        <p><label class="btn big">📚 Bestanden en foto's kiezen<input type="file" id="bulk-files" multiple hidden
+          accept=".docx,.odt,.pages,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/vnd.apple.pages,text/plain,text/html,image/*"></label></p>
+        <label class="full">Links <small>(één per regel)</small><textarea id="bulk-links" rows="4" placeholder="https://www.24kitchen.nl/recepten/...&#10;https://www.leukerecepten.nl/recepten/..."></textarea></label>
+        <p class="actions"><button class="btn" id="bulk-add-links" type="button">Links toevoegen</button></p>
+        <p class="muted">Eén foto is één recept; staat een recept op twee foto's, gebruik dan "Foto of scan". Een document met meerdere recepten wordt automatisch opgesplitst.</p>
+        <label class="check"><input type="checkbox" id="bulk-skip" checked> Recepten die er al zijn overslaan (zelfde titel of link)</label>
+        <ul class="bulk-list" id="bulk-list"></ul>
+        <p class="actions" id="bulk-actions">
+          <button class="btn primary big" id="bulk-go" type="button" disabled>Importeren</button>
+          <button class="btn" id="bulk-stop" type="button" hidden>Stoppen na dit recept</button>
+          <button class="btn link" id="bulk-clear" type="button" hidden>Lijst leegmaken</button>
+        </p>
+        <div class="bulk-summary" id="bulk-summary" hidden></div>
       </section>
 
       <div class="ai-row">
@@ -465,6 +484,54 @@ export function renderImport(app, header, initialTab) {
   $('#review-go').onclick = () => run(() => finishFromText(reviewText.value, reviewContext));
   if ($('#review-ai')) $('#review-ai').onclick = () => run(() => finishWithAi({ text: reviewText.value, pageUrl: reviewContext.source || '' }, reviewContext));
 
+  // ---------- Meerdere tegelijk ----------
+  const bulk = bulkState();
+  function drawBulk() {
+    if (!$('#bulk-list')) return;
+    $('#bulk-list').innerHTML = renderBulkItems();
+    const c = summary();
+    const waiting = c.wait;
+    $('#bulk-go').disabled = bulk.running || !waiting;
+    $('#bulk-go').textContent = bulk.running ? 'Bezig met importeren…' : `Importeren${waiting ? ` (${waiting})` : ''}`;
+    $('#bulk-stop').hidden = !bulk.running;
+    $('#bulk-clear').hidden = bulk.running || !bulk.items.length;
+    const done = !bulk.running && bulk.items.length && !waiting;
+    const sumEl = $('#bulk-summary');
+    sumEl.hidden = !done;
+    if (done) {
+      const bits = [`${c.recipes} ${c.recipes === 1 ? 'recept' : 'recepten'} geïmporteerd`];
+      if (c.checkRecipes) bits.push(`waarvan ${c.checkRecipes} om na te kijken`);
+      if (c.skip) bits.push(`${c.skip} overgeslagen omdat ze er al waren`);
+      if (c.fail) bits.push(`${c.fail} mislukt`);
+      sumEl.innerHTML = `<p><b>Klaar.</b> ${esc(bits.join(', '))}.</p>
+        ${c.recipes ? '<p><button class="btn primary" id="bulk-show" type="button">Bekijk de geïmporteerde recepten</button></p>' : ''}
+        ${c.fail ? '<p class="muted">Mislukte bestanden kun je los importeren via de andere tabbladen, en dan zelf de tekst controleren.</p>' : ''}`;
+      const show = $('#bulk-show');
+      if (show) show.onclick = () => { sessionStorage.setItem('listImportFilter', 'new'); location.hash = '#/'; };
+    }
+  }
+  bulk.onChange = drawBulk;
+  drawBulk();
+  const addBulkFiles = files => { addItems([...files].map(file => ({ file }))); showTab('meerdere'); };
+  $('#bulk-files').onchange = e => { addBulkFiles(e.target.files); e.target.value = ''; };
+  $('#bulk-add-links').onclick = () => {
+    const urls = $('#bulk-links').value.split(/\s+/).map(u => u.trim()).filter(u => /^(https?:\/\/|www\.)\S+\.\S+/i.test(u));
+    if (!urls.length) { setError('Plak eerst één of meer links, elk op een eigen regel.'); return; }
+    setError('');
+    addItems(urls.map(url => ({ url })));
+    $('#bulk-links').value = '';
+  };
+  $('#bulk-list').onclick = e => { const k = e.target.closest('[data-bulk-rm]')?.dataset.bulkRm; if (k) removeItem(k); };
+  $('#bulk-clear').onclick = () => { bulk.items = []; drawBulk(); };
+  $('#bulk-stop').onclick = () => { stopBulk(); $('#bulk-stop').textContent = 'Stopt na dit recept…'; };
+  $('#bulk-go').onclick = async () => {
+    const links = $('#bulk-links').value.trim();
+    if (links) $('#bulk-add-links').click();
+    setError('');
+    $('#bulk-stop').textContent = 'Stoppen na dit recept';
+    await runBulk({ useAi: useAi(), skipDuplicates: $('#bulk-skip').checked });
+  };
+
   // ---------- Slepen en plakken van afbeeldingen/bestanden ----------
   const page = app.querySelector('.import');
   page.addEventListener('dragover', e => { e.preventDefault(); page.classList.add('drop'); });
@@ -478,6 +545,7 @@ export function renderImport(app, header, initialTab) {
       if (/^https?:\/\//.test(url)) { showTab('link'); $('#url').value = url.trim(); run(() => importUrl(url)); }
       return;
     }
+    if (tab === 'meerdere' || files.length > 1 && !files.every(f => fileKind(f) === 'image')) { addBulkFiles(files); return; }
     if (files.every(f => fileKind(f) === 'image')) addPhotos(files);
     else run(() => importFile(files[0]));
   });
