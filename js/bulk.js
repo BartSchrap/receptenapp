@@ -5,7 +5,8 @@
 import * as db from './db.js';
 import { esc, resizeImage, ensureDecodable } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported, splitRecipeTexts } from './parse.js';
-import { fetchPage, fetchImageAsPhoto, ocrImages, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes } from './importers.js';
+import { fetchPage, fetchImageAsPhoto, ocrUpright, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes, uprightImages, ocrHandwriting } from './importers.js';
+import { ownRecipeWords } from './handwriting.js';
 import { aiExtract } from './ai.js';
 
 // De lopende klus blijft bestaan als je even naar een ander scherm gaat.
@@ -72,14 +73,23 @@ function recipesFromText(text, ctx) {
   });
 }
 
-async function fromImages(files, ctx, useAi, onStatus) {
+async function fromImages(files, ctx, useAi, onStatus, hand = false) {
   if (useAi) {
     const images = [];
     for (const f of files.slice(0, 8)) images.push(await imageToBase64(f));
     const r = await aiExtract({ images }, onStatus);
     return [{ r: { ...r, photo: ctx.photo || r.photo || '' }, fromPhoto: true }];
   }
-  const text = await ocrImages(files, onStatus, { layout: 'auto' });
+  if (hand) {
+    const { text } = await ocrHandwriting(await uprightImages(files, onStatus), onStatus, { ownWords: ownRecipeWords(await db.getAllRecipes()) });
+    if (!text.trim()) throw new Error('geen tekst gevonden op de foto');
+    // Eén kaartje is één recept: niet splitsen.
+    const r = parseRecipeText(text, { fallbackTitle: ctx.title || '', headers: getSettings().headers });
+    return [{ r: { ...r, photo: ctx.photo || '' }, text, fromPhoto: true, hand: true }];
+  }
+  const res = await ocrUpright(files, onStatus, { layout: 'auto' });
+  const text = res.text;
+  files = res.files;
   if (!text.trim()) throw new Error('geen tekst gevonden op de foto');
   const out = recipesFromText(text, ctx).map(x => ({ ...x, fromPhoto: true }));
   // Receptfoto uit de pagina halen, alleen als er één recept op stond.
@@ -92,11 +102,11 @@ async function fromImages(files, ctx, useAi, onStatus) {
   return out;
 }
 
-async function fromFile(file, useAi, onStatus) {
+async function fromFile(file, useAi, onStatus, hand = false) {
   const kind = fileKind(file);
   const base = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
   const ctx = { title: base, titleIsFileName: true };
-  if (kind === 'image') return fromImages([await ensureDecodable(file)], ctx, useAi, onStatus);
+  if (kind === 'image') return fromImages([await ensureDecodable(file)], ctx, useAi, onStatus, hand);
   const res = await readFile(file, onStatus);
   if (res.images) return fromImages(res.images, ctx, useAi, onStatus);
   if (res.html) {
@@ -161,7 +171,7 @@ export function removeItem(key) {
 
 export function stopBulk() { job.stop = true; }
 
-export async function runBulk({ useAi = false, skipDuplicates = true } = {}) {
+export async function runBulk({ useAi = false, skipDuplicates = true, handwritten = false } = {}) {
   if (job.running) return;
   job.running = true;
   job.stop = false;
@@ -180,13 +190,14 @@ export async function runBulk({ useAi = false, skipDuplicates = true } = {}) {
         if (it.url && skipDuplicates && sources.has(it.url.replace(/[#?].*$/, '').replace(/\/$/, ''))) {
           it.status = 'skip'; it.note = 'deze link staat al in je recepten'; changed(); continue;
         }
-        const found = it.url ? await fromUrl(it.url, useAi, onStatus) : await fromFile(it.file, useAi, onStatus);
+        const found = it.url ? await fromUrl(it.url, useAi, onStatus) : await fromFile(it.file, useAi, onStatus, handwritten);
         const saved = [], skipped = [], reasonsAll = [];
-        for (const { r: raw, fromPhoto, text } of found) {
+        for (const { r: raw, fromPhoto, text, hand } of found) {
           const r = normalizeImported(raw);
           if (!r.title && !r.ingredients.length && !r.steps.length) continue;
           if (skipDuplicates && r.title && titles.has(norm(r.title))) { skipped.push(r.title); continue; }
           const reasons = reviewReasons({ ...raw, ...r }, { fromPhoto, text });
+          if (hand) reasons.push('handgeschreven, vergelijk met het kaartje');
           if (!r.title) r.title = it.file ? it.file.name.replace(/\.[^.]+$/, '') : 'Geïmporteerd recept';
           delete r._imageUrl; delete r._unsure; delete r._fallbackTitle;
           r.importInfo = { batch: job.batch, at: new Date().toISOString(), from: it.name, check: reasons };

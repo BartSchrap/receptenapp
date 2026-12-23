@@ -8,7 +8,7 @@ const VENDOR = 'recepten-vendor-1';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/util.js', './js/render.js', './js/cook.js', './js/timers.js', './js/sample.js',
-  './js/import.js', './js/importers.js', './js/parse.js', './js/ai.js', './js/imageedit.js', './js/ocrlayout.js', './js/bookmarklet.js', './js/dialog.js', './js/cloud.js', './js/circles.js', './js/bulk.js',
+  './js/import.js', './js/importers.js', './js/parse.js', './js/ai.js', './js/imageedit.js', './js/ocrlayout.js', './js/handwriting.js', './js/bookmarklet.js', './js/dialog.js', './js/cloud.js', './js/circles.js', './js/bulk.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
