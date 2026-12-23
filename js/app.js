@@ -779,6 +779,7 @@ function renderAccount(el) {
   if (!st.loggedIn) {
     el.innerHTML = `
       <h2>Account en synchronisatie</h2>
+      ${cloud.linkLoginError ? `<p class="error">${esc(cloud.linkLoginError)}</p>` : ''}
       <p>Log in om je recepten veilig in de cloud te bewaren en ze op al je apparaten te hebben. Je recepten blijven privé. Inloggen gaat met een code die je per e-mail krijgt, zonder wachtwoord.</p>
       <label class="full">E-mailadres<input id="login-email" type="email" autocomplete="email" inputmode="email" value="${esc(loginEmail)}" placeholder="naam@voorbeeld.nl"></label>
       ${codeSent ? `<label class="full">Code uit de e-mail<input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label>` : ''}
