@@ -13,6 +13,7 @@ import { AI_MODELS, aiTestKey } from './ai.js';
 import { editImage } from './imageedit.js';
 import { isGeneratedDescription } from './parse.js';
 import * as cloud from './cloud.js';
+import { renderCirclesSection, renderCircle, renderInvite, openShareDialog, setupCircles } from './circles.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
   'Nagerecht', 'Gebak', 'Brood', 'Snack', 'Saus', 'Drank'];
@@ -25,7 +26,7 @@ const app = document.getElementById('app');
 
 // Zoekstatus blijft bewaard als je naar een recept gaat en weer terugkomt.
 const searchState = {
-  q: '', category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [], sort: 'name',
+  q: '', category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [], sort: 'name', owner: '',
 };
 
 let recipesCache = null;
@@ -49,9 +50,11 @@ async function route() {
     if (view === 'recept' && id) return renderDetail(id);
     if (view === 'nieuw') return renderEdit(null, params.has('import') ? takeImportDraft() : null);
     if (view === 'importeren') return renderImport(app, header, id);
-    if (view === 'bewerk' && id) return renderEdit(id);
+    if (view === 'bewerk' && id) return renderEdit(decodeURIComponent(id));
     if (view === 'koken' && id) return renderCook(id);
     if (view === 'instellingen') return renderSettings();
+    if (view === 'kring' && id) return renderCircle(app, header, decodeURIComponent(id));
+    if (view === 'uitnodiging' && id) return renderInvite(app, header, decodeURIComponent(id));
     location.hash = '#/';
   } catch (e) {
     console.error(e);
@@ -132,6 +135,8 @@ function filterRecipes(all) {
     if (s.difficulty && r.difficulty !== s.difficulty) continue;
     if (s.diet && !(r.diet || []).includes(s.diet)) continue;
     if (s.favorites && !r.favorite) continue;
+    if (s.owner === 'mine' && cloud.isForeign(r)) continue;
+    if (s.owner === 'shared' && !cloud.isForeign(r)) continue;
     if (s.maxTime) {
       const t = totalTime(r);
       if (!t || t > Number(s.maxTime)) continue;
@@ -189,11 +194,11 @@ function recipeCard({ r, where }) {
           ${t ? `<span>⏱ ${formatMinutes(t)}</span>` : ''}
           ${stars(r.rating)}
         </div>
-        ${r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
+        ${cloud.isForeign(r) ? `<div class="card-source shared-by">Van ${esc(cloud.ownerName(r))}</div>` : r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
         ${where && where.length && searchState.q ? `<div class="card-where">Gevonden in: ${esc(where.join(', '))}</div>` : ''}
       </div>
     </a>
-    <button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">🗑</button>
+    ${cloud.isForeign(r) ? '' : `<button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">🗑</button>`}
     </div>`;
 }
 
@@ -204,7 +209,8 @@ async function renderList() {
   const cuisines = uniqueValues(all, 'cuisine');
   const diets = uniqueValues(all, 'diet');
   const allTags = uniqueValues(all, 'tags');
-  const activeFilters = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', ...s.tags].filter(Boolean).length;
+  const activeFilters = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', s.owner, ...s.tags].filter(Boolean).length;
+  const hasShared = all.some(r => cloud.isForeign(r));
 
   app.innerHTML = `
     ${header('Mijn recepten', { actions: `
@@ -229,6 +235,10 @@ async function renderList() {
           ${[['name', 'Naam (A-Z)'], ['recent', 'Laatst gewijzigd'], ['time', 'Snelste eerst'], ['rating', 'Hoogste beoordeling'], ['cooked', 'Laatst gekookt']]
             .map(([v, l]) => `<option value="${v}" ${s.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
+        ${hasShared || s.owner ? `<label>Recepten<select data-f="owner">
+          ${[['', 'Alle'], ['mine', 'Alleen mijn eigen'], ['shared', 'Gedeeld met mij']]
+            .map(([v, l]) => `<option value="${v}" ${s.owner === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select></label>` : ''}
         <label class="check"><input type="checkbox" data-f="favorites" ${s.favorites ? 'checked' : ''}> Alleen favorieten</label>
         <button class="btn link" id="reset-filters">Filters wissen</button>
         ${allTags.length ? `<div class="tag-filter"><span>Tags:</span>${allTags.map(t =>
@@ -248,7 +258,7 @@ async function renderList() {
           <p><a class="btn primary" href="#/nieuw">+ Nieuw recept</a> <a class="btn" href="#/importeren">Recept importeren</a> <button class="btn" id="load-samples">Voorbeeldrecepten laden</button></p>
         </div>`;
       results.querySelector('#load-samples').onclick = async () => {
-        await db.importRecipes(SAMPLE_RECIPES.map(r => ({ ...r, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })));
+        await db.importRecipes(SAMPLE_RECIPES.map(r => ({ ...r, id: db.newId(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })));
         invalidate();
         toast('Voorbeeldrecepten toegevoegd');
         renderList();
@@ -300,11 +310,11 @@ async function renderList() {
     }
   });
   app.querySelector('#reset-filters').onclick = () => {
-    Object.assign(s, { category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [] });
+    Object.assign(s, { category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, owner: '', tags: [] });
     renderList();
   };
   function updateFilterCount() {
-    const n = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', ...s.tags].filter(Boolean).length;
+    const n = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', s.owner, ...s.tags].filter(Boolean).length;
     toggle.textContent = 'Filters' + (n ? ` (${n})` : '');
     toggle.classList.toggle('active', !!n);
   }
@@ -332,7 +342,7 @@ function sourceHtml(src) {
 }
 
 async function renderDetail(id) {
-  const r = await db.getRecipe(id);
+  const r = await db.getRecipe(decodeURIComponent(id));
   if (!r) { toast('Recept niet gevonden'); location.hash = '#/'; return; }
   let servings = Number(r.servings) || 0;
   const base = servings;
@@ -348,13 +358,17 @@ async function renderDetail(id) {
     r.lastCooked && ['Laatst gekookt', new Date(r.lastCooked).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })],
   ].filter(Boolean);
 
+  const foreign = cloud.isForeign(r);
   app.innerHTML = `
     ${header(r.title, { back: '#/', actions: `
       <button class="icon-btn fav ${r.favorite ? 'on' : ''}" id="fav" aria-pressed="${!!r.favorite}" aria-label="Favoriet">♥</button>
+      ${foreign ? '<button class="btn" id="copy">Kopie maken</button>' : `
       <button class="icon-btn trash" id="delete-top" aria-label="Recept verwijderen" title="Recept verwijderen">🗑</button>
-      <a class="btn" href="#/bewerk/${encodeURIComponent(r.id)}">Wijzigen</a>
+      ${cloud.isLoggedIn() ? '<button class="btn" id="share">Delen</button>' : ''}
+      <a class="btn" href="#/bewerk/${encodeURIComponent(r.id)}">Wijzigen</a>`}
       <a class="btn primary" href="#/koken/${encodeURIComponent(r.id)}">Kookmodus</a>` })}
     <article class="page detail">
+      ${foreign ? `<p class="shared-note">Gedeeld door <strong>${esc(cloud.ownerName(r))}</strong>. Alleen ${esc(cloud.ownerName(r))} kan dit recept wijzigen; maak een kopie als je het zelf wilt aanpassen.</p>` : ''}
       ${r.photo ? `<img class="hero" src="${r.photo}" alt="${esc(r.title)}">` : ''}
       ${r.rating ? `<p>${stars(r.rating)}</p>` : ''}
       ${r.description && !isGeneratedDescription(r.description) ? `<div class="description">${r.description.split(/\n+/).map(par => `<p>${esc(par)}</p>`).join('')}</div>` : ''}
@@ -384,7 +398,7 @@ async function renderDetail(id) {
       ${r.variations ? `<section class="note"><h2>Variaties en tips</h2><p>${esc(r.variations).replace(/\n/g, '<br>')}</p></section>` : ''}
       ${r.notes ? `<section class="note"><h2>Notities</h2><p>${esc(r.notes).replace(/\n/g, '<br>')}</p></section>` : ''}
       ${r.source ? `<p class="source">Bron: ${sourceHtml(r.source)}</p>` : ''}
-      <p class="danger-zone"><button class="btn danger" id="delete">Recept verwijderen</button></p>
+      ${foreign ? '' : '<p class="danger-zone"><button class="btn danger" id="delete">Recept verwijderen</button></p>'}
     </article>`;
 
   const updateServ = () => {
@@ -404,16 +418,28 @@ async function renderDetail(id) {
     localStorage.setItem('cook:' + r.id, JSON.stringify(st));
   });
   app.querySelector('#fav').onclick = async e => {
+    const btn = e.currentTarget; // na await is currentTarget leeg
     r.favorite = !r.favorite;
     await db.patchRecipe(r);
     invalidate();
-    e.currentTarget.classList.toggle('on', r.favorite);
-    e.currentTarget.setAttribute('aria-pressed', String(r.favorite));
+    btn.classList.toggle('on', r.favorite);
+    btn.setAttribute('aria-pressed', String(r.favorite));
     toast(r.favorite ? 'Toegevoegd aan favorieten' : 'Uit favorieten gehaald');
   };
+  if (foreign) {
+    app.querySelector('#copy').onclick = async () => {
+      const copy = await cloud.copyToMine(r);
+      invalidate();
+      toast('Kopie gemaakt in je eigen recepten');
+      location.hash = `#/bewerk/${encodeURIComponent(copy.id)}`;
+    };
+    return;
+  }
   const del = () => deleteWithConfirm(r);
   app.querySelector('#delete').onclick = del;
   app.querySelector('#delete-top').onclick = del;
+  const share = app.querySelector('#share');
+  if (share) share.onclick = () => openShareDialog(r);
 }
 
 // Vraagt om bevestiging en verwijdert het recept. Geeft terug of het verwijderd is.
@@ -437,6 +463,7 @@ const STEP_NUM_RE = /^\s*(?:stap\s*)?\d+\s*[.):-]\s*/i;
 async function renderEdit(id, draft = null) {
   const existing = id ? await db.getRecipe(id) : null;
   if (id && !existing) { toast('Recept niet gevonden'); location.hash = '#/'; return; }
+  if (cloud.isForeign(existing)) { toast('Dit recept is van iemand anders. Maak een kopie om het aan te passen.'); location.hash = `#/recept/${encodeURIComponent(id)}`; return; }
   const r = existing || draft || { servings: 4, servingsUnit: 'personen', diet: [], tags: [] };
   const all = await loadRecipes();
   let photo = r.photo || '';
@@ -660,6 +687,7 @@ async function renderSettings() {
     ${header('Instellingen en back-up', { back: '#/' })}
     <div class="page settings">
       <section id="account"></section>
+      <section id="circles"></section>
       <section>
         <h2>Back-up</h2>
         <p>${cloud.isLoggedIn() ? 'Je recepten staan op dit apparaat en in je account. Een eigen back-up blijft verstandig' : 'Je recepten staan alleen op dit apparaat. Maak regelmatig een back-up'}, bijvoorbeeld naar iCloud Drive of Bestanden.</p>
@@ -706,6 +734,7 @@ async function renderSettings() {
     </div>`;
 
   renderAccount(app.querySelector('#account'));
+  renderCirclesSection(app.querySelector('#circles'));
 
   app.querySelector('#export').onclick = async () => {
     const data = { app: 'receptenapp', version: 1, exportedAt: new Date().toISOString(), recipes: await db.getAllRecipes() };
@@ -793,7 +822,7 @@ async function renderSettings() {
 let loginEmail = '';
 let accountMsg = '';
 
-function renderAccount(el) {
+export function renderAccount(el) {
   if (!el || !el.isConnected) return;
   const st = cloud.status();
   if (!st.loggedIn) {
@@ -889,7 +918,14 @@ function renderAccount(el) {
   };
 }
 
+setupCircles({ toast, renderAccount });
+
+let wasLoggedIn = cloud.isLoggedIn();
 window.addEventListener('sync-status', () => {
+  if (wasLoggedIn !== cloud.isLoggedIn()) {
+    wasLoggedIn = cloud.isLoggedIn();
+    renderCirclesSection(document.getElementById('circles'));
+  }
   const el = document.getElementById('account');
   if (el && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // niet storen tijdens typen
   renderAccount(el);
