@@ -26,8 +26,9 @@ const app = document.getElementById('app');
 
 // Zoekstatus blijft bewaard als je naar een recept gaat en weer terugkomt.
 const searchState = {
-  q: '', category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [], sort: 'name', owner: '',
+  q: '', category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, tags: [], sort: 'name', owner: '', imported: '',
 };
+const importCheck = r => (r.importInfo && r.importInfo.check) || [];
 
 let recipesCache = null;
 async function loadRecipes(force = false) {
@@ -137,6 +138,8 @@ function filterRecipes(all) {
     if (s.favorites && !r.favorite) continue;
     if (s.owner === 'mine' && cloud.isForeign(r)) continue;
     if (s.owner === 'shared' && !cloud.isForeign(r)) continue;
+    if (s.imported === 'new' && !r.importInfo) continue;
+    if (s.imported === 'check' && !importCheck(r).length) continue;
     if (s.maxTime) {
       const t = totalTime(r);
       if (!t || t > Number(s.maxTime)) continue;
@@ -186,7 +189,7 @@ function recipeCard({ r, where }) {
   return `
     <div class="card-wrap">
     <a class="card" href="#/recept/${encodeURIComponent(r.id)}">
-      <div class="card-img">${img}${r.favorite ? '<span class="fav-badge" aria-label="Favoriet">♥</span>' : ''}</div>
+      <div class="card-img">${img}${r.favorite ? '<span class="fav-badge" aria-label="Favoriet">♥</span>' : ''}${r.importInfo ? (importCheck(r).length ? '<span class="import-badge check">Nakijken</span>' : '<span class="import-badge">Nieuw</span>') : ''}</div>
       <div class="card-body">
         <h3>${esc(r.title)}</h3>
         <div class="card-meta">
@@ -209,8 +212,12 @@ async function renderList() {
   const cuisines = uniqueValues(all, 'cuisine');
   const diets = uniqueValues(all, 'diet');
   const allTags = uniqueValues(all, 'tags');
-  const activeFilters = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', s.owner, ...s.tags].filter(Boolean).length;
+  const activeFilters = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', s.owner, s.imported, ...s.tags].filter(Boolean).length;
   const hasShared = all.some(r => cloud.isForeign(r));
+  // Na een bulkimport meteen de geïmporteerde recepten tonen.
+  if (sessionStorage.getItem('listImportFilter')) { s.imported = sessionStorage.getItem('listImportFilter'); sessionStorage.removeItem('listImportFilter'); s.q = ''; }
+  const importedCount = all.filter(r => r.importInfo).length;
+  const checkCount = all.filter(r => importCheck(r).length).length;
 
   app.innerHTML = `
     ${header('Mijn recepten', { actions: `
@@ -239,11 +246,21 @@ async function renderList() {
           ${[['', 'Alle'], ['mine', 'Alleen mijn eigen'], ['shared', 'Gedeeld met mij']]
             .map(([v, l]) => `<option value="${v}" ${s.owner === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>` : ''}
+        ${importedCount || s.imported ? `<label>Geïmporteerd<select data-f="imported">
+          ${[['', 'Alle recepten'], ['new', 'Net geïmporteerd'], ['check', 'Alleen nakijken']]
+            .map(([v, l]) => `<option value="${v}" ${s.imported === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select></label>` : ''}
         <label class="check"><input type="checkbox" data-f="favorites" ${s.favorites ? 'checked' : ''}> Alleen favorieten</label>
         <button class="btn link" id="reset-filters">Filters wissen</button>
         ${allTags.length ? `<div class="tag-filter"><span>Tags:</span>${allTags.map(t =>
           `<button class="chip ${s.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
       </div>
+      ${importedCount ? `<div class="import-notice">
+        <span>${importedCount} ${importedCount === 1 ? 'recept' : 'recepten'} net geïmporteerd${checkCount ? `, waarvan <b>${checkCount} nakijken</b>` : ''}.</span>
+        <span class="actions">
+          ${s.imported ? '<button class="btn" data-imp="">Alle recepten tonen</button>' : `<button class="btn" data-imp="new">Toon ze</button>${checkCount ? '<button class="btn" data-imp="check">Toon wat nagekeken moet</button>' : ''}`}
+          <button class="btn link" id="imp-clear">Markeringen weghalen</button>
+        </span></div>` : ''}
       <div id="results"></div>
       <p class="app-version"><a href="#/instellingen">Versie ${esc(window.APP_VERSION || '')}</a></p>
     </div>`;
@@ -309,12 +326,24 @@ async function renderList() {
       draw();
     }
   });
+  app.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => { s.imported = b.dataset.imp; renderList(); });
+  const impClear = app.querySelector('#imp-clear');
+  if (impClear) impClear.onclick = async () => {
+    const marked = all.filter(r => r.importInfo);
+    const ok = await confirmDialog(`De markering "Nieuw" of "Nakijken" weghalen bij ${marked.length} ${marked.length === 1 ? 'recept' : 'recepten'}${checkCount ? `, ook bij de ${checkCount} die nog nagekeken moeten worden` : ''}? De recepten zelf blijven staan.`, { ok: 'Weghalen' });
+    if (!ok) return;
+    for (const r of marked) { const c = { ...r }; delete c.importInfo; await db.saveRecipe(c); }
+    invalidate();
+    s.imported = '';
+    toast('Markeringen weggehaald');
+    renderList();
+  };
   app.querySelector('#reset-filters').onclick = () => {
-    Object.assign(s, { category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, owner: '', tags: [] });
+    Object.assign(s, { category: '', cuisine: '', diet: '', difficulty: '', maxTime: '', favorites: false, owner: '', imported: '', tags: [] });
     renderList();
   };
   function updateFilterCount() {
-    const n = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', s.owner, ...s.tags].filter(Boolean).length;
+    const n = [s.category, s.cuisine, s.diet, s.difficulty, s.maxTime, s.favorites || '', s.owner, s.imported, ...s.tags].filter(Boolean).length;
     toggle.textContent = 'Filters' + (n ? ` (${n})` : '');
     toggle.classList.toggle('active', !!n);
   }
@@ -369,6 +398,10 @@ async function renderDetail(id) {
       <a class="btn primary" href="#/koken/${encodeURIComponent(r.id)}">Kookmodus</a>` })}
     <article class="page detail">
       ${foreign ? `<p class="shared-note">Gedeeld door <strong>${esc(cloud.ownerName(r))}</strong>. Alleen ${esc(cloud.ownerName(r))} kan dit recept wijzigen; maak een kopie als je het zelf wilt aanpassen.</p>` : ''}
+      ${r.importInfo && !foreign ? `<div class="import-check ${importCheck(r).length ? 'warn' : ''}">
+        <p>${importCheck(r).length ? `<b>Nakijken:</b> ${esc(importCheck(r).join(', '))}.` : '<b>Net geïmporteerd</b> en nog niet nagekeken.'} <span class="muted">Uit ${esc(r.importInfo.from || 'bulkimport')}.</span></p>
+        <p class="actions"><button class="btn primary" id="imp-ok">Klopt, markering weghalen</button> <a class="btn" href="#/bewerk/${encodeURIComponent(r.id)}">Wijzigen</a></p>
+      </div>` : ''}
       ${r.photo ? `<img class="hero" src="${r.photo}" alt="${esc(r.title)}">` : ''}
       ${r.rating ? `<p>${stars(r.rating)}</p>` : ''}
       ${r.description && !isGeneratedDescription(r.description) ? `<div class="description">${r.description.split(/\n+/).map(par => `<p>${esc(par)}</p>`).join('')}</div>` : ''}
@@ -417,6 +450,14 @@ async function renderDetail(id) {
     st.servings = servings;
     localStorage.setItem('cook:' + r.id, JSON.stringify(st));
   });
+  const impOk = app.querySelector('#imp-ok');
+  if (impOk) impOk.onclick = async () => {
+    const c = { ...r }; delete c.importInfo;
+    await db.saveRecipe(c);
+    invalidate();
+    app.querySelector('.import-check')?.remove();
+    toast('Nagekeken');
+  };
   app.querySelector('#fav').onclick = async e => {
     const btn = e.currentTarget; // na await is currentTarget leeg
     r.favorite = !r.favorite;
@@ -642,6 +683,7 @@ async function renderEdit(id, draft = null) {
       favorite: fd.get('favorite') === 'on',
     };
     if (!recipe.title) { toast('Geef het recept een titel'); return; }
+    delete recipe.importInfo; // opgeslagen in het formulier = nagekeken
     const saved = await db.saveRecipe(recipe);
     invalidate();
     dirty = false;
