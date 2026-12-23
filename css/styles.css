@@ -460,3 +460,29 @@ body.no-scroll { overflow: hidden; }
 .unsure li { border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; font-size: .9rem; }
 .review-photos { max-height: 60vh; overflow: auto; border-radius: var(--radius); margin: 0 0 12px; }
 .review-photos img { display: block; width: 100%; }
+
+/* ---------- Overzicht: kaartjes of lijst ---------- */
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.list-head .count { margin: 0; }
+.view-toggle { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); overflow: hidden; }
+.view-toggle button { min-height: 44px; padding: 0 16px; border: 0; background: none; color: var(--text); font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; }
+.view-toggle button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
+.view-toggle button:focus-visible { outline: 2px solid var(--text); outline-offset: -4px; border-radius: 999px; }
+
+/* Zelfde kaartjes, maar als compacte rijen met een kleine foto. */
+.grid.as-list { grid-template-columns: minmax(0, 1fr); gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.as-list .card-wrap { align-items: center; }
+.as-list .card-wrap + .card-wrap { border-top: 1px solid var(--line); }
+.as-list .card { flex-direction: row; align-items: center; min-height: 68px; border: 0; border-radius: 0; box-shadow: none; background: none; }
+.as-list .card:active { transform: none; background: var(--accent-soft); }
+.as-list .card-img { flex: none; width: 72px; height: 54px; margin: 7px 0 7px 10px; border-radius: 8px; overflow: hidden; }
+.as-list .card-img .placeholder { font-size: 1.5rem; }
+.as-list .fav-badge { top: 3px; right: 3px; width: 20px; height: 20px; font-size: .75rem; }
+.as-list .import-badge { left: 0; right: 0; bottom: 0; padding: 1px 0; border-radius: 0; font-size: .7rem; text-align: center; }
+.as-list .card-body { flex: 1; min-width: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.as-list .card-body h3 { flex: 1 0 100%; margin: 0; font-size: 1.05rem; line-height: 1.25; }
+.as-list .card-source, .as-list .card-where { margin: 0; }
+.as-list .card-source { display: block; min-width: 0; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; }
+.as-list .card-delete { position: static; flex: none; margin-right: 10px; border-color: transparent; background: none; }
+.as-list .card-body h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.as-list .card-meta:not(:has(*)) { display: none; }
