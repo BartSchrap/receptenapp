@@ -41,10 +41,10 @@ function storeSession(data) {
   return s;
 }
 
-async function authFetch(path, body) {
+async function authFetch(path, body, { method = 'POST', token = '' } = {}) {
   const res = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
-    method: 'POST',
-    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    method,
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
@@ -55,13 +55,49 @@ async function authFetch(path, body) {
 function authMessage(data, status) {
   const msg = data.msg || data.message || data.error_description || data.error || '';
   if (status === 429 || /rate limit/i.test(msg)) return 'Er zijn net te veel codes verstuurd. Wacht even en probeer het later opnieuw.';
-  if (/expired|invalid/i.test(msg)) return 'Deze code klopt niet of is verlopen. Vraag een nieuwe code aan.';
+  if (/invalid login credentials/i.test(msg)) return 'E-mailadres of wachtwoord klopt niet.';
+  if (/not confirmed/i.test(msg)) return 'Bevestig eerst je e-mailadres via de link in de mail die je kreeg.';
+  if (/already registered|already exists/i.test(msg)) return 'Er bestaat al een account met dit adres. Log in, of laat een inloglink sturen als je nog geen wachtwoord hebt.';
+  if (/password should be|weak/i.test(msg)) return 'Kies een langer wachtwoord (minstens 8 tekens).';
+  if (/same.*password|different from the old/i.test(msg)) return 'Dit is al je huidige wachtwoord.';
+  if (/error sending/i.test(msg)) return 'Supabase kon de mail niet versturen. Controleer de mailinstellingen (SMTP) van het project.';
+  if (/expired|invalid/i.test(msg)) return 'Deze code of link klopt niet of is verlopen. Vraag een nieuwe aan.';
   return msg || `Fout ${status}`;
 }
 
-export async function sendLoginCode(email) {
-  await authFetch('otp', { email, create_user: true });
+const redirectTo = () => `redirect_to=${encodeURIComponent(location.origin + location.pathname)}`;
+
+// Inloglink per e-mail (ook om de eerste keer of na "wachtwoord vergeten" binnen te komen).
+export async function sendLoginLink(email) {
+  await authFetch(`otp?${redirectTo()}`, { email, create_user: true });
 }
+export const sendLoginCode = sendLoginLink;
+
+export async function loginWithPassword(email, password) {
+  const data = await authFetch('token?grant_type=password', { email, password });
+  const s = storeSession(data);
+  emitStatus();
+  return s;
+}
+
+// Account aanmaken. Geeft true als je direct bent ingelogd, false als je eerst je adres moet bevestigen.
+export async function signUp(email, password) {
+  const data = await authFetch(`signup?${redirectTo()}`, { email, password });
+  if (data.access_token) { storeSession(data); emitStatus(); return true; }
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new Error('Er bestaat al een account met dit adres. Log in, of laat een inloglink sturen als je nog geen wachtwoord hebt.');
+  }
+  return false;
+}
+
+export async function setPassword(password) {
+  const token = await validToken();
+  if (!token) throw new Error('Niet ingelogd');
+  await authFetch('user', { password }, { method: 'PUT', token });
+  passwordRecovery = false;
+}
+
+export let passwordRecovery = false;
 
 export async function verifyLoginCode(email, code) {
   const data = await authFetch('verify', { type: 'email', email, token: code.replace(/\s/g, '') });
@@ -363,6 +399,7 @@ export let linkLoginError = '';
   }
   const access = p.get('access_token'), refresh = p.get('refresh_token');
   if (!access || !refresh) return;
+  if (p.get('type') === 'recovery' || p.get('type') === 'magiclink') passwordRecovery = true;
   fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${access}` } })
     .then(r => r.ok ? r.json() : Promise.reject(new Error('Gebruiker ophalen mislukt')))
     .then(user => {

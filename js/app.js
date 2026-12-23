@@ -771,7 +771,7 @@ async function renderSettings() {
 // ---------- Account en synchronisatie ----------
 
 let loginEmail = '';
-let codeSent = false;
+let accountMsg = '';
 
 function renderAccount(el) {
   if (!el || !el.isConnected) return;
@@ -780,45 +780,54 @@ function renderAccount(el) {
     el.innerHTML = `
       <h2>Account en synchronisatie</h2>
       ${cloud.linkLoginError ? `<p class="error">${esc(cloud.linkLoginError)}</p>` : ''}
-      <p>Log in om je recepten veilig in de cloud te bewaren en ze op al je apparaten te hebben. Je recepten blijven privé. Inloggen gaat met een code die je per e-mail krijgt, zonder wachtwoord.</p>
-      <label class="full">E-mailadres<input id="login-email" type="email" autocomplete="email" inputmode="email" value="${esc(loginEmail)}" placeholder="naam@voorbeeld.nl"></label>
-      ${codeSent ? `<label class="full">Code uit de e-mail<input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label>` : ''}
-      <p class="actions">
-        ${codeSent ? '<button class="btn primary" id="login-verify">Inloggen</button> <button class="btn" id="login-send">Nieuwe code sturen</button>' : '<button class="btn primary" id="login-send">Stuur inlogcode</button>'}
-        <span id="login-status" class="muted"></span>
-      </p>`;
+      <p>Log in om je recepten veilig in de cloud te bewaren en ze op al je apparaten te hebben. Je recepten blijven privé.</p>
+      <form id="login-form" novalidate>
+        <label class="full">E-mailadres<input id="login-email" type="email" autocomplete="username" inputmode="email" value="${esc(loginEmail)}" placeholder="naam@voorbeeld.nl"></label>
+        <label class="full">Wachtwoord<input id="login-pw" type="password" autocomplete="current-password" minlength="8"></label>
+        <p class="actions">
+          <button class="btn primary" id="login-btn" type="submit">Inloggen</button>
+          <button class="btn" id="signup-btn" type="button">Account aanmaken</button>
+        </p>
+      </form>
+      <p class="muted">Nog geen wachtwoord of vergeten? <button class="btn link" id="link-btn" type="button">Stuur me een inloglink</button>. Open de link op dit apparaat; daarna kun je een wachtwoord instellen.</p>
+      <p id="login-status" class="muted">${esc(accountMsg)}</p>`;
     const out = el.querySelector('#login-status');
-    el.querySelector('#login-send').onclick = async () => {
+    const read = () => {
       loginEmail = el.querySelector('#login-email').value.trim();
-      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) { out.textContent = 'Vul een geldig e-mailadres in.'; return; }
+      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) { out.textContent = 'Vul een geldig e-mailadres in.'; return null; }
+      return { email: loginEmail, pw: el.querySelector('#login-pw').value };
+    };
+    el.querySelector('#login-form').onsubmit = async e => {
+      e.preventDefault();
+      const v = read(); if (!v) return;
+      if (!v.pw) { out.textContent = 'Vul je wachtwoord in.'; return; }
+      out.textContent = 'Inloggen…';
+      try {
+        await cloud.loginWithPassword(v.email, v.pw);
+        accountMsg = '';
+        renderAccount(el);
+        toast('Ingelogd');
+        cloud.syncNow().catch(() => {});
+      } catch (err) { out.textContent = err.message; }
+    };
+    el.querySelector('#signup-btn').onclick = async () => {
+      const v = read(); if (!v) return;
+      if (v.pw.length < 8) { out.textContent = 'Kies een wachtwoord van minstens 8 tekens.'; return; }
+      out.textContent = 'Account aanmaken…';
+      try {
+        if (await cloud.signUp(v.email, v.pw)) { renderAccount(el); toast('Account aangemaakt'); cloud.syncNow().catch(() => {}); }
+        else { accountMsg = 'Bijna klaar: klik op de link in de mail die je net kreeg om je adres te bevestigen. Daarna log je hier in met je wachtwoord.'; out.textContent = accountMsg; }
+      } catch (err) { out.textContent = err.message; }
+    };
+    el.querySelector('#link-btn').onclick = async () => {
+      const v = read(); if (!v) return;
       out.textContent = 'Versturen…';
       try {
-        await cloud.sendLoginCode(loginEmail);
-        codeSent = true;
-        renderAccount(el);
-        el.querySelector('#login-status').textContent = 'Code verstuurd. Kijk in je mail (ook bij ongewenst).';
-        el.querySelector('#login-code').focus();
-      } catch (e) { out.textContent = 'Versturen mislukt: ' + e.message; }
+        await cloud.sendLoginLink(v.email);
+        accountMsg = 'Inloglink verstuurd. Kijk in je mail (ook bij ongewenst) en open de link op dit apparaat.';
+        out.textContent = accountMsg;
+      } catch (err) { out.textContent = 'Versturen mislukt: ' + err.message; }
     };
-    const verify = el.querySelector('#login-verify');
-    if (verify) {
-      const codeInput = el.querySelector('#login-code');
-      const doVerify = async () => {
-        loginEmail = el.querySelector('#login-email').value.trim();
-        const code = codeInput.value.trim();
-        if (!code) { out.textContent = 'Vul de code uit de e-mail in.'; return; }
-        out.textContent = 'Inloggen…';
-        try {
-          await cloud.verifyLoginCode(loginEmail, code);
-          codeSent = false;
-          toast('Ingelogd');
-          renderAccount(el);
-          cloud.syncNow().catch(() => {});
-        } catch (e) { out.textContent = e.message; }
-      };
-      verify.onclick = doVerify;
-      codeInput.onkeydown = e => { if (e.key === 'Enter') doVerify(); };
-    }
     return;
   }
   const when = st.lastSync ? new Date(st.lastSync).toLocaleString('nl-NL', { dateStyle: 'short', timeStyle: 'short' }) : 'nog niet';
@@ -828,7 +837,16 @@ function renderAccount(el) {
     <p class="muted">${st.syncing ? 'Bezig met synchroniseren…' : `Laatst gesynchroniseerd: ${esc(when)}.`}${st.pending ? ` Nog ${st.pending} wijziging${st.pending === 1 ? '' : 'en'} te versturen.` : ''}</p>
     ${st.error ? `<p class="error">${esc(st.error)}</p>` : ''}
     ${st.localOnly ? `<p>${st.localOnly} recept${st.localOnly === 1 ? ' staat' : 'en staan'} alleen op dit apparaat en nog niet in je account.</p><p><button class="btn primary" id="upload-local">Toevoegen aan mijn account</button></p>` : ''}
-    <p class="actions"><button class="btn" id="sync-now" ${st.syncing ? 'disabled' : ''}>Nu synchroniseren</button> <button class="btn link" id="logout">Uitloggen</button></p>`;
+    <p class="actions"><button class="btn" id="sync-now" ${st.syncing ? 'disabled' : ''}>Nu synchroniseren</button> <button class="btn link" id="logout">Uitloggen</button></p>
+    <details id="pw-box" ${cloud.passwordRecovery ? 'open' : ''}>
+      <summary>Wachtwoord instellen of wijzigen</summary>
+      ${cloud.passwordRecovery ? '<p>Je bent ingelogd via een link. Stel een wachtwoord in, dan kun je voortaan overal gewoon inloggen, ook in de app op je beginscherm.</p>' : ''}
+      <form id="pw-form" novalidate>
+        <input type="email" autocomplete="username" value="${esc(st.email)}" hidden>
+        <label class="full">Nieuw wachtwoord<input id="new-pw" type="password" autocomplete="new-password" minlength="8"></label>
+        <p class="actions"><button class="btn primary" type="submit">Wachtwoord opslaan</button> <span id="pw-status" class="muted"></span></p>
+      </form>
+    </details>`;
   el.querySelector('#sync-now').onclick = () => cloud.syncNow().catch(() => {});
   const up = el.querySelector('#upload-local');
   if (up) up.onclick = () => cloud.uploadLocalOnly().catch(() => {});
@@ -837,9 +855,25 @@ function renderAccount(el) {
     await cloud.logout();
     toast('Uitgelogd');
   };
+  el.querySelector('#pw-form').onsubmit = async e => {
+    e.preventDefault();
+    const out = el.querySelector('#pw-status');
+    const pw = el.querySelector('#new-pw').value;
+    if (pw.length < 8) { out.textContent = 'Minstens 8 tekens.'; return; }
+    out.textContent = 'Opslaan…';
+    try {
+      await cloud.setPassword(pw);
+      toast('Wachtwoord opgeslagen');
+      renderAccount(el);
+    } catch (err) { out.textContent = err.message; }
+  };
 }
 
-window.addEventListener('sync-status', () => renderAccount(document.getElementById('account')));
+window.addEventListener('sync-status', () => {
+  const el = document.getElementById('account');
+  if (el && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // niet storen tijdens typen
+  renderAccount(el);
+});
 
 window.addEventListener('recipes-synced', () => {
   invalidate();
