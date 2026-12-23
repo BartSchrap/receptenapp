@@ -251,46 +251,74 @@ export async function renderInvite(app, header, code) {
   };
 }
 
-// ---------- Recept delen ----------
+// ---------- Recepten delen (één of meerdere) ----------
 
-export async function openShareDialog(recipe) {
-  const overlay = document.createElement('div');
-  overlay.className = 'overlay';
-  overlay.innerHTML = `<div class="dialog share-dialog" role="dialog" aria-modal="true" aria-label="Recept delen"><h2>Delen</h2><p class="muted">Laden…</p></div>`;
-  document.body.appendChild(overlay);
-  const box = overlay.querySelector('.dialog');
-  const close = () => overlay.remove();
-  overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
-  let circles, shared;
-  try {
-    [circles, shared] = await Promise.all([cloud.listCircles(), cloud.getShares(recipe.id).catch(() => [])]);
-  } catch (e) {
-    box.innerHTML = `<h2>Delen</h2><p class="error">${esc(errText(e))}</p><p><button class="btn" id="x">Sluiten</button></p>`;
-    box.querySelector('#x').onclick = close;
-    return;
-  }
-  if (!circles.length) {
-    box.innerHTML = `<h2>Delen</h2><p>Je zit nog in geen enkele kring. Maak eerst een kring, bijvoorbeeld "Familie", en nodig mensen uit.</p>
-      <p class="actions"><a class="btn primary" href="#/instellingen" id="go">Naar kringen</a> <button class="btn" id="x">Sluiten</button></p>`;
-    box.querySelector('#x').onclick = close;
-    box.querySelector('#go').onclick = close;
-    return;
-  }
-  box.innerHTML = `
-    <h2>"${esc(recipe.title)}" delen</h2>
-    <p class="muted">Kies met welke kringen je dit recept deelt. Leden kunnen het bekijken en een eigen kopie maken; alleen jij kunt het wijzigen.</p>
-    <div class="share-options">${circles.map(c => `
-      <label class="check"><input type="checkbox" value="${esc(c.id)}" ${shared.includes(c.id) ? 'checked' : ''}> ${esc(c.name)} <span class="muted">(${c.members} ${c.members === 1 ? 'lid' : 'leden'})</span></label>`).join('')}</div>
-    <p class="actions"><button class="btn primary" id="save">Opslaan</button> <button class="btn" id="x">Annuleren</button> <span class="muted" id="share-status"></span></p>`;
-  box.querySelector('#x').onclick = close;
-  box.querySelector('#save').onclick = async () => {
-    const ids = [...box.querySelectorAll('input:checked')].map(i => i.value);
-    const out = box.querySelector('#share-status');
-    out.textContent = 'Opslaan…';
-    try {
-      await cloud.setShares(recipe.id, ids);
-      close();
-      toast(ids.length ? `Gedeeld met ${circles.filter(c => ids.includes(c.id)).map(c => c.name).join(' en ')}` : 'Niet meer gedeeld');
-    } catch (e) { out.textContent = errText(e); }
-  };
+// Toont per kring een vinkje. Bij meerdere recepten: aangevinkt = alle gedeeld,
+// half = sommige gedeeld (blijft zo tenzij je erop tikt). Geeft true als er iets is opgeslagen.
+export async function openShareDialog(recipes) {
+  const list = Array.isArray(recipes) ? recipes : [recipes];
+  if (!list.length) return false;
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.innerHTML = `<div class="dialog share-dialog" role="dialog" aria-modal="true" aria-label="Delen"><h2>Delen</h2><p class="muted">Laden…</p></div>`;
+    document.body.appendChild(overlay);
+    const box = overlay.querySelector('.dialog');
+    let saved = false;
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(saved); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    (async () => {
+      let circles, shares;
+      try {
+        [circles, shares] = await Promise.all([cloud.listCircles(), cloud.getSharesFor(list.map(r => r.id)).catch(() => ({}))]);
+      } catch (e) {
+        box.innerHTML = `<h2>Delen</h2><p class="error">${esc(errText(e))}</p><p><button class="btn" id="x">Sluiten</button></p>`;
+        box.querySelector('#x').onclick = close;
+        return;
+      }
+      if (!circles.length) {
+        box.innerHTML = `<h2>Delen</h2><p>Je zit nog in geen enkele kring. Maak eerst een kring, bijvoorbeeld "Familie", en nodig mensen uit.</p>
+          <p class="actions"><a class="btn primary" href="#/instellingen" id="go">Naar kringen</a> <button class="btn" id="x">Sluiten</button></p>`;
+        box.querySelector('#x').onclick = close;
+        box.querySelector('#go').onclick = close;
+        return;
+      }
+      const countIn = cid => list.filter(r => (shares[r.id] || []).includes(cid)).length;
+      const title = list.length === 1 ? `"${esc(list[0].title)}" delen` : `${list.length} recepten delen`;
+      box.innerHTML = `
+        <h2>${title}</h2>
+        <p class="muted">Vink de kringen aan waarmee je ${list.length === 1 ? 'dit recept' : 'deze recepten'} wilt delen. Leden kunnen ze bekijken en een eigen kopie maken; alleen jij kunt ze wijzigen.</p>
+        <div class="share-options">${circles.map(c => {
+          const n = countIn(c.id);
+          const state = n === 0 ? 'none' : n === list.length ? 'all' : 'some';
+          return `<label class="check"><input type="checkbox" value="${esc(c.id)}" data-start="${state}" ${state === 'all' ? 'checked' : ''}> ${esc(c.name)}
+            <span class="muted">(${c.members} ${c.members === 1 ? 'lid' : 'leden'}${state === 'some' ? `; nu ${n} van ${list.length} gedeeld` : ''})</span></label>`;
+        }).join('')}</div>
+        <p class="actions"><button class="btn primary" id="save">Opslaan</button> <button class="btn" id="x">Annuleren</button> <span class="muted" id="share-status"></span></p>`;
+      for (const cb of box.querySelectorAll('input[data-start="some"]')) cb.indeterminate = true;
+      box.querySelector('#x').onclick = close;
+      box.querySelector('#save').onclick = async () => {
+        const add = [], remove = [];
+        for (const cb of box.querySelectorAll('.share-options input')) {
+          if (cb.indeterminate) continue; // niet aangeraakt: laten zoals het is
+          if (cb.checked && cb.dataset.start !== 'all') add.push(cb.value);
+          if (!cb.checked && cb.dataset.start !== 'none') remove.push(cb.value);
+        }
+        if (!add.length && !remove.length) { close(); return; }
+        const out = box.querySelector('#share-status');
+        out.textContent = 'Opslaan…';
+        box.querySelector('#save').disabled = true;
+        try {
+          await cloud.changeShares(list.map(r => r.id), { add, remove });
+          saved = true;
+          const names = ids => circles.filter(c => ids.includes(c.id)).map(c => c.name).join(' en ');
+          const what = list.length === 1 ? 'Recept' : `${list.length} recepten`;
+          toast(add.length ? `${what} gedeeld met ${names(add)}` : `${what} niet meer gedeeld met ${names(remove)}`);
+          close();
+        } catch (e) { out.textContent = errText(e); box.querySelector('#save').disabled = false; }
+      };
+    })();
+  });
 }

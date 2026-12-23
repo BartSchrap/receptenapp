@@ -132,6 +132,7 @@ export async function logout() {
   for (const r of await db.getAllRecipes()) if (r.ownerId && r.ownerId !== uid) await db.deleteSilently(r.id);
   for (const k of Object.values(K)) localStorage.removeItem(k);
   localStorage.removeItem(PEOPLE);
+  localStorage.removeItem(SHARES);
   window.dispatchEvent(new CustomEvent('recipes-synced', { detail: { count: 1 } }));
   emitStatus();
 }
@@ -421,8 +422,33 @@ async function refreshPeople() {
   return p;
 }
 
+// Met welke kringen zijn mijn eigen recepten gedeeld? (voor de kaartjes in het overzicht)
+const SHARES = 'sync:shares';
+export function sharedWith(recipeId) {
+  const ids = readJson(SHARES, {})[recipeId] || [];
+  const c = people().circles;
+  return ids.filter(id => c[id]).map(id => c[id]).sort((a, b) => a.localeCompare(b, 'nl'));
+}
+function storeShares(map) {
+  writeJson(SHARES, map);
+  window.dispatchEvent(new CustomEvent('shares-changed'));
+}
+async function refreshShares(uid) {
+  const own = new Set((await db.getAllRecipes()).filter(r => !r.ownerId || r.ownerId === uid).map(r => r.id));
+  const map = {};
+  for (let offset = 0; ; offset += 1000) {
+    const rows = await api(`/rest/v1/recipe_shares?select=recipe_id,circle_id&order=recipe_id.asc,circle_id.asc&limit=1000&offset=${offset}`);
+    for (const r of rows) if (own.has(r.recipe_id)) (map[r.recipe_id] = map[r.recipe_id] || []).push(r.circle_id);
+    if (rows.length < 1000) break;
+  }
+  const before = localStorage.getItem(SHARES);
+  writeJson(SHARES, map);
+  if (before !== JSON.stringify(map)) window.dispatchEvent(new CustomEvent('shares-changed'));
+}
+
 async function pullShared(uid) {
   await refreshPeople();
+  await refreshShares(uid);
   const remote = new Map();
   for (let offset = 0; ; offset += 500) {
     const rows = await api(`/rest/v1/recipes?select=id,updated_at,owner_id&owner_id=neq.${uid}&deleted=is.false&order=id.asc&limit=500&offset=${offset}`);
@@ -531,24 +557,54 @@ export async function acceptInvite(code, displayName) {
   return cid;
 }
 
-// Met welke kringen is dit (eigen) recept gedeeld?
-export async function getShares(recipeId) {
-  const rows = await api(`/rest/v1/recipe_shares?select=circle_id&recipe_id=eq.${q(recipeId)}`);
-  return rows.map(r => r.circle_id);
+// Met welke kringen zijn deze (eigen) recepten gedeeld? Geeft { recipeId: [circleId] }.
+const inList = ids => encodeURIComponent(`(${ids.map(id => `"${String(id).replace(/"/g, '')}"`).join(',')})`);
+export async function getSharesFor(recipeIds) {
+  const map = {};
+  for (const id of recipeIds) map[id] = [];
+  for (let i = 0; i < recipeIds.length; i += 50) {
+    const rows = await api(`/rest/v1/recipe_shares?select=recipe_id,circle_id&recipe_id=in.${inList(recipeIds.slice(i, i + 50))}`);
+    for (const r of rows) map[r.recipe_id].push(r.circle_id);
+  }
+  return map;
+}
+export async function getShares(recipeId) { return (await getSharesFor([recipeId]))[recipeId]; }
+
+// Recepten toevoegen aan kringen (add) en/of eruit halen (remove).
+export async function changeShares(recipeIds, { add = [], remove = [] } = {}) {
+  // De recepten moeten eerst in de cloud staan.
+  const dirty = readSet(K.dirty), lo = readSet(K.localOnly);
+  if (recipeIds.some(id => dirty.has(id) || lo.has(id))) {
+    for (const id of recipeIds) if (lo.has(id)) { lo.delete(id); dirty.add(id); }
+    writeSet(K.dirty, dirty); writeSet(K.localOnly, lo);
+    await syncNow();
+    if (readSet(K.dirty).size) throw new Error('De recepten konden nog niet naar de cloud. Probeer het zo opnieuw.');
+  }
+  for (let i = 0; i < recipeIds.length; i += 50) {
+    const part = recipeIds.slice(i, i + 50);
+    if (add.length) {
+      await api('/rest/v1/recipe_shares?on_conflict=recipe_id,circle_id', {
+        method: 'POST',
+        body: part.flatMap(r => add.map(c => ({ recipe_id: r, circle_id: c }))),
+        headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      });
+    }
+    for (const c of remove) {
+      await api(`/rest/v1/recipe_shares?recipe_id=in.${inList(part)}&circle_id=eq.${q(c)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+    }
+  }
+  const map = readJson(SHARES, {});
+  for (const id of recipeIds) {
+    const set = new Set(map[id] || []);
+    add.forEach(c => set.add(c));
+    remove.forEach(c => set.delete(c));
+    if (set.size) map[id] = [...set]; else delete map[id];
+  }
+  storeShares(map);
 }
 export async function setShares(recipeId, circleIds) {
-  // Het recept moet eerst in de cloud staan.
-  if (readSet(K.dirty).has(recipeId) || readSet(K.localOnly).has(recipeId)) {
-    const d = readSet(K.dirty); d.add(recipeId); writeSet(K.dirty, d);
-    const lo = readSet(K.localOnly); lo.delete(recipeId); writeSet(K.localOnly, lo);
-    await syncNow();
-  }
-  const now = new Set(await getShares(recipeId));
-  const want = new Set(circleIds);
-  const add = [...want].filter(c => !now.has(c));
-  const del = [...now].filter(c => !want.has(c));
-  if (add.length) await api('/rest/v1/recipe_shares', { method: 'POST', body: add.map(c => ({ recipe_id: recipeId, circle_id: c })), headers: { Prefer: 'return=minimal' } });
-  for (const c of del) await api(`/rest/v1/recipe_shares?recipe_id=eq.${q(recipeId)}&circle_id=eq.${q(c)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  const now = await getShares(recipeId);
+  await changeShares([recipeId], { add: circleIds.filter(c => !now.includes(c)), remove: now.filter(c => !circleIds.includes(c)) });
 }
 
 // Kopie van een gedeeld recept in je eigen verzameling.

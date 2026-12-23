@@ -45,6 +45,7 @@ async function route() {
   const params = new URLSearchParams(query);
   const [, view, id] = hash.split('/');
   if (view !== 'koken') leaveCookMode();
+  if (view) selection = null;
   window.scrollTo(0, 0);
   try {
     if (!view) return renderList();
@@ -181,6 +182,9 @@ function stars(n) {
   return `<span class="stars" aria-label="${n} van 5 sterren">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
 }
 
+// Selecteren om meerdere recepten tegelijk te delen: null = uit, anders de gekozen ids.
+let selection = null;
+
 // Weergave van het overzicht: 'cards' (kaartjes) of 'list' (compacte lijst), onthouden per apparaat.
 function getListView() {
   try { return localStorage.getItem('listView') === 'list' ? 'list' : 'cards'; } catch (e) { return 'cards'; }
@@ -195,11 +199,14 @@ function viewToggle(view) {
 
 function recipeCard({ r, where }) {
   const t = totalTime(r);
+  const foreign = cloud.isForeign(r);
+  const sharedIn = !foreign && cloud.isLoggedIn() ? cloud.sharedWith(r.id) : [];
+  const picked = selection && selection.has(r.id);
   const img = r.photo
     ? `<img src="${r.photo}" alt="" loading="lazy">`
     : `<div class="placeholder" aria-hidden="true">${esc((r.title || '?').charAt(0).toUpperCase())}</div>`;
   return `
-    <div class="card-wrap">
+    <div class="card-wrap${selection ? ' selecting' : ''}${picked ? ' picked' : ''}${selection && foreign ? ' unpickable' : ''}" data-id="${esc(r.id)}">
     <a class="card" href="#/recept/${encodeURIComponent(r.id)}">
       <div class="card-img">${img}${r.favorite ? '<span class="fav-badge" aria-label="Favoriet">♥</span>' : ''}${r.importInfo ? (importCheck(r).length ? '<span class="import-badge check">Nakijken</span>' : '<span class="import-badge">Nieuw</span>') : ''}</div>
       <div class="card-body">
@@ -209,11 +216,14 @@ function recipeCard({ r, where }) {
           ${t ? `<span>⏱ ${formatMinutes(t)}</span>` : ''}
           ${stars(r.rating)}
         </div>
-        ${cloud.isForeign(r) ? `<div class="card-source shared-by">Van ${esc(cloud.ownerName(r))}</div>` : r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
+        ${foreign ? `<div class="card-source shared-by">Van ${esc(cloud.ownerName(r))}</div>` : r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
+        ${sharedIn.length ? `<div class="card-shared" title="Gedeeld met ${esc(sharedIn.join(', '))}">👥 ${esc(sharedIn.join(', '))}</div>` : ''}
         ${where && where.length && searchState.q ? `<div class="card-where">Gevonden in: ${esc(where.join(', '))}</div>` : ''}
       </div>
     </a>
-    ${cloud.isForeign(r) ? '' : `<button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">🗑</button>`}
+    ${selection ? (foreign ? '' : `<span class="card-pick" aria-hidden="true">${picked ? '✓' : ''}</span>`) : foreign ? '' : `<span class="card-tools">
+      <button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">🗑</button>
+      ${cloud.isLoggedIn() ? `<button type="button" class="icon-btn card-share" data-share="${esc(r.id)}" aria-label="${esc(r.title)} delen" title="Delen met een kring">👥</button>` : ''}</span>`}
     </div>`;
 }
 
@@ -234,6 +244,7 @@ async function renderList() {
   app.innerHTML = `
     ${header('Mijn recepten', { actions: `
       <a class="icon-btn" href="#/instellingen" aria-label="Instellingen en back-up">⚙︎</a>
+      ${cloud.isLoggedIn() && all.some(r => !cloud.isForeign(r)) ? '<button class="btn" id="select-mode">Selecteren</button>' : ''}
       <a class="btn" href="#/importeren">Importeren</a>
       <a class="btn primary" href="#/nieuw">+ Nieuw recept</a>` })}
     <div class="page">
@@ -274,10 +285,19 @@ async function renderList() {
           <button class="btn link" id="imp-clear">Markeringen weghalen</button>
         </span></div>` : ''}
       <div id="results"></div>
+      <div class="select-bar" id="select-bar" hidden>
+        <span id="select-count"></span>
+        <span class="actions">
+          <button class="btn" id="select-all">Alles selecteren</button>
+          <button class="btn primary" id="select-share">Delen…</button>
+          <button class="btn link" id="select-done">Klaar</button>
+        </span>
+      </div>
       <p class="app-version"><a href="#/instellingen">Versie ${esc(window.APP_VERSION || '')}</a></p>
     </div>`;
 
   const results = app.querySelector('#results');
+  let visible = [];
   let view = getListView();
   const draw = () => {
     if (!all.length) {
@@ -296,11 +316,43 @@ async function renderList() {
       return;
     }
     const list = filterRecipes(all);
+    visible = list.map(x => x.r);
     results.innerHTML = `
       <div class="list-head"><p class="count">${list.length} ${list.length === 1 ? 'recept' : 'recepten'}${list.length !== all.length ? ` van ${all.length}` : ''}</p>${viewToggle(view)}</div>
       ${list.length ? `<div class="grid ${view === 'list' ? 'as-list' : ''}">${list.map(recipeCard).join('')}</div>` : '<p class="empty">Geen recepten gevonden. Probeer een ander zoekwoord of wis de filters.</p>'}`;
   };
   draw();
+  const bar = app.querySelector('#select-bar');
+  const updateBar = () => {
+    bar.hidden = !selection;
+    if (!selection) return;
+    const n = selection.size;
+    app.querySelector('#select-count').textContent = n ? `${n} ${n === 1 ? 'recept' : 'recepten'} geselecteerd` : 'Tik op recepten om ze te selecteren';
+    app.querySelector('#select-share').disabled = !n;
+  };
+  const setSelecting = on => {
+    selection = on ? new Set() : null;
+    const b = app.querySelector('#select-mode');
+    if (b) b.classList.toggle('active', !!on);
+    draw();
+    updateBar();
+  };
+  const selBtn = app.querySelector('#select-mode');
+  if (selBtn) selBtn.onclick = () => setSelecting(!selection);
+  app.querySelector('#select-done').onclick = () => setSelecting(false);
+  app.querySelector('#select-all').onclick = () => {
+    const own = visible.filter(r => !cloud.isForeign(r));
+    const allPicked = own.every(r => selection.has(r.id));
+    own.forEach(r => allPicked ? selection.delete(r.id) : selection.add(r.id));
+    draw();
+    updateBar();
+  };
+  app.querySelector('#select-share').onclick = async () => {
+    const chosen = all.filter(r => selection.has(r.id));
+    if (await openShareDialog(chosen)) setSelecting(false);
+  };
+  if (selection) { if (selBtn) selBtn.classList.add('active'); draw(); updateBar(); }
+
   results.addEventListener('click', async e => {
     const viewBtn = e.target.closest('[data-view]');
     if (viewBtn) {
@@ -308,6 +360,23 @@ async function renderList() {
       try { localStorage.setItem('listView', view); } catch (err) { /* */ }
       draw();
       results.querySelector(`[data-view="${view}"]`).focus({ preventScroll: true });
+      return;
+    }
+    if (selection) {
+      const wrap = e.target.closest('.card-wrap');
+      if (!wrap) return;
+      e.preventDefault();
+      const r = all.find(x => x.id === wrap.dataset.id);
+      if (!r || cloud.isForeign(r)) { toast('Recepten van anderen kun je niet delen'); return; }
+      selection.has(r.id) ? selection.delete(r.id) : selection.add(r.id);
+      draw();
+      updateBar();
+      return;
+    }
+    const shareBtn = e.target.closest('[data-share]');
+    if (shareBtn) {
+      const r = all.find(x => x.id === shareBtn.dataset.share);
+      if (r && await openShareDialog(r) && results.isConnected) draw();
       return;
     }
     const btn = e.target.closest('[data-delete]');
@@ -992,6 +1061,11 @@ window.addEventListener('sync-status', () => {
   const el = document.getElementById('account');
   if (el && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // niet storen tijdens typen
   renderAccount(el);
+});
+
+window.addEventListener('shares-changed', () => {
+  const h = location.hash.replace(/^#/, '');
+  if ((!h || h === '/') && !selection && !document.querySelector('.overlay')) route();
 });
 
 window.addEventListener('recipes-synced', () => {

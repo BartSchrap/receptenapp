@@ -142,7 +142,7 @@ select { -webkit-appearance: none; appearance: none; background-image: linear-gr
 }
 .card-wrap { position: relative; display: flex; min-width: 0; }
 .card-wrap .card { flex: 1; min-width: 0; }
-.card-delete { position: absolute; top: 8px; left: 8px; }
+.card-tools { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; }
 .card:active { transform: scale(.99); }
 .card-img { position: relative; aspect-ratio: 4 / 3; background: var(--accent-soft); }
 .card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -450,6 +450,17 @@ body.no-scroll { overflow: hidden; }
   .import-check { background: #1f2d3d; }
   .import-check.warn { background: #3a2c14; }
 }
+.card-share { font-size: 1.05rem; }
+.card-shared { font-size: .8rem; color: var(--accent); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-wrap.selecting .card { cursor: pointer; }
+.card-wrap.picked .card { outline: 3px solid var(--accent); outline-offset: -3px; }
+.card-wrap.unpickable { opacity: .45; }
+.card-pick { position: absolute; top: 8px; left: 8px; width: 30px; height: 30px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, .35); color: #fff; display: grid; place-items: center; font-weight: 700; pointer-events: none; }
+.card-wrap.picked .card-pick { background: var(--accent); }
+.select-bar { position: sticky; bottom: 12px; z-index: 50; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .15); }
+.select-bar[hidden] { display: none; }
+.select-bar .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#select-mode.active { background: var(--accent); color: var(--accent-text); }
 
 /* Handgeschreven recepten */
 .hand-choice { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
@@ -486,3 +497,7 @@ body.no-scroll { overflow: hidden; }
 .as-list .card-delete { position: static; flex: none; margin-right: 10px; border-color: transparent; background: none; }
 .as-list .card-body h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .as-list .card-meta:not(:has(*)) { display: none; }
+.as-list .card-tools { position: static; flex: none; margin-right: 10px; }
+.as-list .card-tools .icon-btn { border-color: transparent; background: none; }
+.as-list .card-pick { top: 50%; left: 16px; transform: translateY(-50%); }
+.as-list .card-shared { margin: 0; max-width: 100%; }
