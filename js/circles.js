@@ -217,38 +217,70 @@ export async function renderInvite(app, header, code) {
     return;
   }
   const by = info.invited_by ? `${esc(info.invited_by)} nodigt je uit` : 'Je bent uitgenodigd';
+  const loggedIn = cloud.isLoggedIn();
   page.innerHTML = `
     <section>
       <h2>${by} voor de kring "${esc(info.circle_name)}"</h2>
       <p>In een kring delen mensen recepten met elkaar. Jouw eigen recepten blijven privé, tenzij je ze zelf deelt.</p>
-      ${cloud.isLoggedIn() ? `
-        <form id="join" novalidate>
-          <label class="full">Jouw naam (zo zien de anderen je)<input id="join-name" maxlength="40" value="${esc(cloud.myName())}" placeholder="bijvoorbeeld: Anna"></label>
-          <p class="actions"><button class="btn primary" type="submit">Lid worden</button> <span class="muted" id="join-status"></span></p>
-        </form>` : '<p><strong>Maak eerst een account of log in.</strong> Daarna kun je hier lid worden.</p>'}
+      <form id="join" novalidate>
+        <label class="full">Jouw naam (zo zien de anderen je)<input id="join-name" maxlength="40" autocomplete="given-name" value="${esc(pendingName(code) || cloud.myName())}" placeholder="bijvoorbeeld: Anna"></label>
+        ${loggedIn ? `<p class="actions"><button class="btn primary" type="submit">Lid worden</button> <span class="muted" id="join-status"></span></p>`
+          : '<p><strong>Maak hieronder een account (of log in).</strong> Daarna word je meteen lid van de kring.</p>'}
+      </form>
     </section>
-    ${cloud.isLoggedIn() ? '' : '<section id="account"></section>'}`;
-  if (!cloud.isLoggedIn()) {
+    ${loggedIn ? '' : '<section id="account"></section>'}`;
+  const nameInput = page.querySelector('#join-name');
+  // Onthouden, zodat lid worden ook lukt als het inloggen via een omweg gaat (bijv. een link in de mail).
+  const remember = () => localStorage.setItem(PENDING, JSON.stringify({ code, name: nameInput.value.trim() }));
+  if (!loggedIn) {
+    remember();
+    nameInput.addEventListener('input', remember);
     renderAccount(page.querySelector('#account'));
     const onStatus = () => {
       if (!location.hash.startsWith(`#/uitnodiging/${code}`)) { window.removeEventListener('sync-status', onStatus); return; }
-      if (cloud.isLoggedIn()) { window.removeEventListener('sync-status', onStatus); renderInvite(app, header, code); }
+      if (cloud.isLoggedIn()) { window.removeEventListener('sync-status', onStatus); remember(); acceptPendingInvite(); }
     };
     window.addEventListener('sync-status', onStatus);
     return;
   }
   page.querySelector('#join').onsubmit = async e => {
     e.preventDefault();
-    const name = page.querySelector('#join-name').value.trim();
+    const name = nameInput.value.trim();
     const out = page.querySelector('#join-status');
     if (!name) { out.textContent = 'Vul je naam in.'; return; }
     out.textContent = 'Lid worden…';
     try {
       const cid = await cloud.acceptInvite(code, name);
+      localStorage.removeItem(PENDING);
       toast(`Welkom in ${info.circle_name}`);
       location.hash = `#/kring/${cid}`;
     } catch (err) { out.textContent = errText(err); }
   };
+}
+
+// Uitnodiging die nog wacht tot je bent ingelogd.
+const PENDING = 'pendingInvite';
+function pendingName(code) {
+  try { const p = JSON.parse(localStorage.getItem(PENDING)); return p && p.code === code ? p.name : ''; } catch (e) { return ''; }
+}
+let accepting = false;
+export async function acceptPendingInvite() {
+  if (accepting || !cloud.isLoggedIn()) return;
+  let p;
+  try { p = JSON.parse(localStorage.getItem(PENDING)); } catch (e) { p = null; }
+  if (!p || !p.code) return;
+  accepting = true;
+  try {
+    const name = p.name || cloud.myName() || (cloud.status().email || '').split('@')[0];
+    const cid = await cloud.acceptInvite(p.code, name);
+    localStorage.removeItem(PENDING);
+    const info = await cloud.inviteInfo(p.code).catch(() => null);
+    toast(info ? `Je bent nu lid van ${info.circle_name}` : 'Je bent nu lid van de kring');
+    location.hash = `#/kring/${cid}`;
+  } catch (e) {
+    if (/verlopen|ingetrokken/i.test(e.message)) { localStorage.removeItem(PENDING); toast(e.message); location.hash = `#/uitnodiging/${p.code}`; }
+    else toast('Lid worden lukte nog niet: ' + errText(e));
+  } finally { accepting = false; }
 }
 
 // ---------- Recepten delen (één of meerdere) ----------

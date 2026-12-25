@@ -13,7 +13,7 @@ import { AI_MODELS, aiTestKey } from './ai.js';
 import { editImage } from './imageedit.js';
 import { isGeneratedDescription } from './parse.js';
 import * as cloud from './cloud.js';
-import { renderCirclesSection, renderCircle, renderInvite, openShareDialog, setupCircles } from './circles.js';
+import { renderCirclesSection, renderCircle, renderInvite, openShareDialog, setupCircles, acceptPendingInvite } from './circles.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
   'Nagerecht', 'Gebak', 'Brood', 'Snack', 'Saus', 'Drank'];
@@ -1051,6 +1051,9 @@ export function renderAccount(el) {
 }
 
 setupCircles({ toast, renderAccount });
+// Nog een openstaande uitnodiging en inmiddels ingelogd (bijv. via de link in een mail)? Dan meteen lid worden.
+setTimeout(() => acceptPendingInvite(), 1500);
+window.addEventListener('sync-status', () => { if (cloud.isLoggedIn() && !location.hash.startsWith('#/uitnodiging/')) acceptPendingInvite(); });
 
 let wasLoggedIn = cloud.isLoggedIn();
 window.addEventListener('sync-status', () => {
