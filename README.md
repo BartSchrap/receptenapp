@@ -4,6 +4,7 @@ Eigen receptenverzameling als web-app (PWA). Werkt op iPad, iPhone en computer, 
 
 ## Wat zit erin (versie 0.2)
 - Recepten toevoegen, wijzigen en verwijderen, met foto, ingrediënten (met kopjes), genummerde stappen, porties, actieve en wachttijd, categorie, keuken, tags, moeilijkheid, oventemperatuur, dieet/allergenen, benodigdheden, variaties, notities, bron, beoordeling en favoriet.
+- Een nieuw recept voer je in vier stappen in: basis, ingrediënten, bereiding en extra. Bij wijzigen en na een import staat alles onder elkaar.
 - Zoeken op naam, ingrediënt, tags, categorie en tekst, plus filters op categorie, keuken, totale tijd, dieet, moeilijkheid, favorieten en tags.
 - Kookmodus: scherm blijft aan, grote letters (instelbaar), overzicht of stap voor stap (vegen of pijltjestoetsen), ingrediënten afvinken, porties omrekenen, timers die automatisch uit de stappen worden herkend plus eigen timers met geluid.
 - Back-up downloaden en terugzetten (JSON).

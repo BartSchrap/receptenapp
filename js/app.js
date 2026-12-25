@@ -4,7 +4,7 @@ import {
   scaleIngredient, findDurations, formatClock, resizeImage, debounce, formatNum,
 } from './util.js';
 import { renderCookMode, leaveCookMode } from './cook.js';
-import { renderIngredientList, stepItems } from './render.js';
+import { renderIngredientList, stepItems, stepBar, IMPORT_STEPS } from './render.js';
 import { confirmDialog } from './dialog.js';
 import { SAMPLE_RECIPES } from './sample.js';
 import { renderImport, takeImportDraft } from './import.js';
@@ -245,8 +245,8 @@ async function renderList() {
     ${header('Mijn recepten', { actions: `
       <a class="icon-btn" href="#/instellingen" aria-label="Instellingen en back-up">⚙︎</a>
       ${cloud.isLoggedIn() && all.some(r => !cloud.isForeign(r)) ? '<button class="btn" id="select-mode">Selecteren</button>' : ''}
-      <a class="btn" href="#/importeren">Importeren</a>
-      <a class="btn primary" href="#/nieuw">+ Nieuw recept</a>` })}
+      <span class="main-actions"><a class="btn" href="#/importeren">Importeer een recept</a>
+      <a class="btn primary" href="#/nieuw">+ Nieuw recept</a></span>` })}
     <div class="page">
       <div class="search">
         <input id="q" type="search" placeholder="Zoek op naam, ingrediënt, tag…" value="${esc(s.q)}" autocomplete="off" enterkeyhint="search" aria-label="Zoeken">
@@ -305,7 +305,7 @@ async function renderList() {
         <div class="empty">
           <p class="big">Nog geen recepten.</p>
           <p>Voeg je eerste recept toe, of laad een paar voorbeeldrecepten om de app uit te proberen.</p>
-          <p><a class="btn primary" href="#/nieuw">+ Nieuw recept</a> <a class="btn" href="#/importeren">Recept importeren</a> <button class="btn" id="load-samples">Voorbeeldrecepten laden</button></p>
+          <p><a class="btn primary" href="#/nieuw">+ Nieuw recept</a> <a class="btn" href="#/importeren">Importeer een recept</a> <button class="btn" id="load-samples">Voorbeeldrecepten laden</button></p>
         </div>`;
       results.querySelector('#load-samples').onclick = async () => {
         await db.importRecipes(SAMPLE_RECIPES.map(r => ({ ...r, id: db.newId(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })));
@@ -591,6 +591,13 @@ async function deleteWithConfirm(r) {
 
 const STEP_NUM_RE = /^\s*(?:stap\s*)?\d+\s*[.):-]\s*/i;
 
+const FORM_STEPS = [
+  { label: 'Basis', title: 'Naam en foto', hint: 'Alleen de titel is verplicht. Je kunt tussendoor altijd al opslaan en later verder gaan.' },
+  { label: 'Ingrediënten', title: 'Ingrediënten', hint: 'Voor hoeveel personen is het, en wat heb je nodig?' },
+  { label: 'Bereiding', title: 'Bereiding', hint: 'Hoe maak je het, en hoe lang duurt het?' },
+  { label: 'Extra', title: 'Extra informatie', hint: 'Alles hier is optioneel. Het helpt om het recept later terug te vinden.' },
+];
+
 async function renderEdit(id, draft = null) {
   const existing = id ? await db.getRecipe(id) : null;
   if (id && !existing) { toast('Recept niet gevonden'); location.hash = '#/'; return; }
@@ -603,12 +610,20 @@ async function renderEdit(id, draft = null) {
   const cats = [...new Set([...CATEGORIES, ...uniqueValues(all, 'category')])];
   const cuis = [...new Set([...CUISINES, ...uniqueValues(all, 'cuisine')])];
 
+  // Een nieuw recept voer je stap voor stap in; bij wijzigen of nakijken staat alles onder elkaar.
+  const wizard = !existing && !draft;
+  const stepHead = i => `<div class="full form-step-head"><h2 tabindex="-1">${wizard ? `<small>Stap ${i + 1} van ${FORM_STEPS.length}</small> ` : ''}${FORM_STEPS[i].title}</h2>${wizard ? `<p class="muted">${FORM_STEPS[i].hint}</p>` : ''}</div>`;
+
   app.innerHTML = `
     ${header(existing ? 'Recept wijzigen' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : draft ? '#/importeren' : '#/',
-      actions: '<button class="btn primary" form="edit" type="submit">Opslaan</button>' })}
-    <form class="page form" id="edit" autocomplete="off">
+      actions: `<button class="btn ${wizard ? '' : 'primary'}" form="edit" type="submit">Opslaan</button>` })}
+    <form class="page form" id="edit" autocomplete="off" novalidate>
+      ${draft ? stepBar(IMPORT_STEPS, 2) : ''}
+      ${wizard ? '<nav id="wizard-bar" aria-label="Stappen"></nav>' : ''}
       ${draft ? `<div class="full import-banner">Geïmporteerd recept. ${draft._unsure ? 'Ingrediënten en bereiding waren niet goed te onderscheiden, dus alle tekst staat nu bij de bereiding. Verplaats de ingrediënten naar het ingrediëntenveld. ' : ''}Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
-      ${!existing && !draft ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het</a>.</p>' : ''}
+      <section class="form-step" data-step="0" ${wizard && 0 !== 0 ? 'hidden' : ''}>
+        ${stepHead(0)}
+        ${wizard ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het recept</a>, dan hoef je minder te typen.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
       <label class="full">Beschrijving <small>(inleiding of verhaal bij het recept)</small><textarea name="description" rows="${Math.min(14, Math.max(3, Math.ceil(((isGeneratedDescription(r.description) ? '' : r.description) || '').length / 70) + 1))}" placeholder="Waar komt het recept vandaan, wat maakt het bijzonder…">${esc(isGeneratedDescription(r.description) ? '' : (r.description || ''))}</textarea></label>
 
@@ -620,45 +635,50 @@ async function renderEdit(id, draft = null) {
           <button type="button" class="btn link" id="photo-remove" ${photo ? '' : 'hidden'}>Foto verwijderen</button>
         </div>
       </div>
+      </section>
 
-      <label>Categorie<input name="category" list="dl-cat" value="${esc(r.category)}" placeholder="Bijv. Hoofdgerecht"></label>
-      <label>Keuken<input name="cuisine" list="dl-cui" value="${esc(r.cuisine)}" placeholder="Bijv. Italiaans"></label>
-      <datalist id="dl-cat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
-      <datalist id="dl-cui">${cuis.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
-
-      <label class="full">Tags <small>(gescheiden door komma's)</small><input name="tags" list="dl-tags" value="${esc((r.tags || []).join(', '))}" placeholder="Bijv. pasta, comfortfood, feestelijk"></label>
-
+      <section class="form-step" data-step="1" ${wizard && 1 !== 0 ? 'hidden' : ''}>
+        ${stepHead(1)}
       <div class="row">
         <label>Porties<input name="servings" type="number" min="0" step="1" inputmode="numeric" value="${esc(r.servings ?? '')}"></label>
         <label>Eenheid<input name="servingsUnit" value="${esc(r.servingsUnit || 'personen')}" placeholder="personen, stuks…"></label>
       </div>
+      <label class="full">Ingrediënten <small>(één per regel; een regel die eindigt op een dubbele punt wordt een kopje, bijv. "Voor de saus:")</small>
+        <textarea name="ingredients" rows="10" placeholder="400 g spaghetti&#10;2 tenen knoflook&#10;1 el olijfolie">${esc((r.ingredients || []).join('\n'))}</textarea></label>
+      <div class="full list-preview" id="ing-preview" aria-live="polite"></div>
+      </section>
+
+      <section class="form-step" data-step="2" ${wizard && 2 !== 0 ? 'hidden' : ''}>
+        ${stepHead(2)}
+      <label class="full">Bereidingsstappen <small>(één stap per regel; nummering gaat automatisch)</small>
+        <textarea name="steps" rows="12" placeholder="Breng een grote pan water aan de kook.&#10;Kook de spaghetti in 9 minuten beetgaar.">${esc((r.steps || []).join('\n'))}</textarea></label>
+      <div class="full list-preview" id="steps-preview" aria-live="polite"></div>
       <div class="row">
         <label>Actieve tijd (min)<input name="prepTime" type="number" min="0" inputmode="numeric" value="${esc(r.prepTime ?? '')}"></label>
         <label>Wacht/oventijd (min)<input name="waitTime" type="number" min="0" inputmode="numeric" value="${esc(r.waitTime ?? '')}"></label>
       </div>
       <label>Moeilijkheid<select name="difficulty">${options(DIFFICULTIES, r.difficulty, 'Niet opgegeven')}</select></label>
       <label>Oventemperatuur<input name="ovenTemp" value="${esc(r.ovenTemp)}" placeholder="Bijv. 180 °C hetelucht"></label>
+      <label class="full">Benodigdheden <small>(keukengerei, gescheiden door komma's)</small><input name="equipment" value="${esc((r.equipment || []).join(', '))}" placeholder="Bijv. ovenschaal, staafmixer"></label>
+      </section>
 
+      <section class="form-step" data-step="3" ${wizard && 3 !== 0 ? 'hidden' : ''}>
+        ${stepHead(3)}
+      <label>Categorie<input name="category" list="dl-cat" value="${esc(r.category)}" placeholder="Bijv. Hoofdgerecht"></label>
+      <label>Keuken<input name="cuisine" list="dl-cui" value="${esc(r.cuisine)}" placeholder="Bijv. Italiaans"></label>
+      <datalist id="dl-cat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+      <datalist id="dl-cui">${cuis.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+
+      <label class="full">Tags <small>(gescheiden door komma's)</small><input name="tags" list="dl-tags" value="${esc((r.tags || []).join(', '))}" placeholder="Bijv. pasta, comfortfood, feestelijk"></label>
       <fieldset class="full">
         <legend>Dieet en allergenen</legend>
         <div class="checks">${DIETS.map(d => `<label class="check"><input type="checkbox" name="diet" value="${esc(d)}" ${(r.diet || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</div>
       </fieldset>
-
-      <label class="full">Ingrediënten <small>(één per regel; een regel die eindigt op een dubbele punt wordt een kopje, bijv. "Voor de saus:")</small>
-        <textarea name="ingredients" rows="10" placeholder="400 g spaghetti&#10;2 tenen knoflook&#10;1 el olijfolie">${esc((r.ingredients || []).join('\n'))}</textarea></label>
-      <div class="full list-preview" id="ing-preview" aria-live="polite"></div>
-
-      <label class="full">Bereidingsstappen <small>(één stap per regel; nummering gaat automatisch)</small>
-        <textarea name="steps" rows="12" placeholder="Breng een grote pan water aan de kook.&#10;Kook de spaghetti in 9 minuten beetgaar.">${esc((r.steps || []).join('\n'))}</textarea></label>
-      <div class="full list-preview" id="steps-preview" aria-live="polite"></div>
-
-      <label class="full">Benodigdheden <small>(keukengerei, gescheiden door komma's)</small><input name="equipment" value="${esc((r.equipment || []).join(', '))}" placeholder="Bijv. ovenschaal, staafmixer"></label>
-
       <label class="full">Variaties en tips<textarea name="variations" rows="3">${esc(r.variations)}</textarea></label>
       <label class="full">Notities<textarea name="notes" rows="3" placeholder="Eigen ervaringen, aanpassingen…">${esc(r.notes)}</textarea></label>
       <label class="full">Bron<input name="source" value="${esc(r.source)}" placeholder="Website, kookboek + pagina, of persoon"></label>
 
-      <div class="row">
+      <div class="row full">
         <fieldset>
           <legend>Beoordeling</legend>
           <div class="rating" id="rating">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" aria-label="${n} sterren" class="${n <= (r.rating || 0) ? 'on' : ''}">★</button>`).join('')}
@@ -666,10 +686,13 @@ async function renderEdit(id, draft = null) {
         </fieldset>
         <label class="check"><input type="checkbox" name="favorite" ${r.favorite ? 'checked' : ''}> Favoriet</label>
       </div>
+      </section>
 
       <datalist id="dl-tags">${uniqueValues(all, 'tags').map(t => `<option value="${esc(t)}">`).join('')}</datalist>
       <div class="full form-actions">
-        <button class="btn primary big" type="submit">Opslaan</button>
+        ${wizard ? `<button class="btn big" type="button" id="step-prev" hidden>Vorige</button>
+        <button class="btn primary big" type="button" id="step-next"></button>` : ''}
+        <button class="btn primary big" type="submit" id="save-main" ${wizard ? 'hidden' : ''}>Opslaan</button>
         <a class="btn" href="${existing ? `#/recept/${encodeURIComponent(r.id)}` : '#/'}" id="cancel">Annuleren</a>
         ${existing ? '<button type="button" class="btn danger push-right" id="delete-edit">Recept verwijderen</button>' : ''}
       </div>
@@ -744,8 +767,52 @@ async function renderEdit(id, draft = null) {
   const delEdit = app.querySelector('#delete-edit');
   if (delEdit) delEdit.onclick = () => deleteWithConfirm(r);
 
+  let step = 0;
+  function showStep(n, focus = true) {
+    step = n;
+    app.querySelectorAll('.form-step').forEach(s => { s.hidden = Number(s.dataset.step) !== n; });
+    app.querySelector('#wizard-bar').innerHTML = stepBar(FORM_STEPS.map(s => s.label), n, FORM_STEPS.map((s, i) => i));
+    const last = n === FORM_STEPS.length - 1;
+    app.querySelector('#step-prev').hidden = n === 0;
+    const next = app.querySelector('#step-next');
+    next.hidden = last;
+    if (!last) next.textContent = `Volgende: ${FORM_STEPS[n + 1].label.toLowerCase()}`;
+    app.querySelector('#save-main').hidden = !last;
+    if (focus) {
+      window.scrollTo(0, 0);
+      app.querySelector(`.form-step[data-step="${n}"] h2`).focus({ preventScroll: true });
+    }
+  }
+  // Eerste veld dat niet klopt tonen, ook als het in een andere stap staat.
+  function checkFields(root) {
+    const title = form.elements.title;
+    title.setCustomValidity(!title.value.trim() ? 'Geef het recept een titel' : '');
+    const bad = root.querySelector('input:invalid, select:invalid, textarea:invalid');
+    if (!bad) return true;
+    if (wizard) {
+      const n = Number(bad.closest('.form-step').dataset.step);
+      if (n !== step) showStep(n, false);
+    }
+    bad.reportValidity();
+    return false;
+  }
+  if (wizard) {
+    const nextStep = () => { if (checkFields(app.querySelector(`.form-step[data-step="${step}"]`))) showStep(step + 1); };
+    showStep(0, false);
+    app.querySelector('#wizard-bar').onclick = e => { const b = e.target.closest('[data-goto]'); if (b) showStep(Number(b.dataset.goto)); };
+    app.querySelector('#step-prev').onclick = () => showStep(step - 1);
+    app.querySelector('#step-next').onclick = nextStep;
+    // Enter in een veld gaat naar de volgende stap in plaats van het recept half op te slaan.
+    form.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || !e.target.matches('input') || step === FORM_STEPS.length - 1) return;
+      e.preventDefault();
+      nextStep();
+    });
+  }
+
   form.onsubmit = async e => {
     e.preventDefault();
+    if (!checkFields(form)) return;
     const fd = new FormData(form);
     const num = k => { const v = fd.get(k); return v === '' || v === null ? null : Number(v); };
     const recipe = {
@@ -830,7 +897,7 @@ async function renderSettings() {
         <p><label class="btn">Back-upbestand kiezen<input type="file" accept="application/json,.json" id="import" hidden></label></p>
       </section>
       <section>
-        <h2>Importeren</h2>
+        <h2>Recepten importeren</h2>
         <p>Recepten importeren werkt gratis: de app leest webpagina's en herkent tekst op foto's zelf. Voor foto's van kookboeken en rommelige tekst kun je optioneel Claude laten helpen, met je eigen API-sleutel van Anthropic. Je betaalt dan per recept een paar cent aan Anthropic; de sleutel blijft alleen op dit apparaat.</p>
         <label class="full">Claude API-sleutel<input id="api-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(importSettings.apiKey || '')}"></label>
         <label class="full">Model<select id="ai-model">${AI_MODELS.map(([v, l]) => `<option value="${v}" ${(importSettings.model || AI_MODELS[0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
@@ -962,26 +1029,28 @@ export function renderAccount(el) {
       <h2>Account en synchronisatie</h2>
       ${cloud.linkLoginError ? `<p class="error">${esc(cloud.linkLoginError)}</p>` : ''}
       <p>Log in om je recepten veilig in de cloud te bewaren en ze op al je apparaten te hebben. Je recepten blijven privé.</p>
-      <form id="login-form" novalidate>
+      <form id="login-form" class="fields-box" novalidate>
         <label class="full">E-mailadres<input id="login-email" type="email" autocomplete="username" inputmode="email" value="${esc(loginEmail)}" placeholder="naam@voorbeeld.nl"></label>
-        <label class="full">Wachtwoord<input id="login-pw" type="password" autocomplete="current-password" minlength="8"></label>
+        <label class="full">Wachtwoord<input id="login-pw" type="password" autocomplete="current-password" minlength="8" placeholder="Vul je wachtwoord in"><small>Nieuw account? Kies hier zelf een wachtwoord van minstens 8 tekens.</small></label>
+        <label class="check"><input type="checkbox" id="login-show"> Wachtwoord tonen</label>
         <p class="actions">
           <button class="btn primary" id="login-btn" type="submit">Inloggen</button>
           <button class="btn" id="signup-btn" type="button">Account aanmaken</button>
         </p>
+        <p id="login-status" class="form-status" role="status">${esc(accountMsg)}</p>
       </form>
-      <p class="muted">Nog geen wachtwoord of vergeten? <button class="btn link" id="link-btn" type="button">Stuur me een inloglink</button>. Open de link op dit apparaat; daarna kun je een wachtwoord instellen.</p>
-      <p id="login-status" class="muted">${esc(accountMsg)}</p>`;
+      <p class="muted">Nog geen wachtwoord of vergeten? <button class="btn link" id="link-btn" type="button">Stuur me een inloglink</button>. Open de link op dit apparaat; daarna kun je een wachtwoord instellen.</p>`;
     const out = el.querySelector('#login-status');
+    el.querySelector('#login-show').onchange = e => { el.querySelector('#login-pw').type = e.target.checked ? 'text' : 'password'; };
     const read = () => {
       loginEmail = el.querySelector('#login-email').value.trim();
-      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) { out.textContent = 'Vul een geldig e-mailadres in.'; return null; }
+      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) { out.textContent = 'Vul een geldig e-mailadres in.'; el.querySelector('#login-email').focus(); return null; }
       return { email: loginEmail, pw: el.querySelector('#login-pw').value };
     };
     el.querySelector('#login-form').onsubmit = async e => {
       e.preventDefault();
       const v = read(); if (!v) return;
-      if (!v.pw) { out.textContent = 'Vul je wachtwoord in.'; return; }
+      if (!v.pw) { out.textContent = 'Vul je wachtwoord in.'; el.querySelector('#login-pw').focus(); return; }
       out.textContent = 'Inloggen…';
       try {
         await cloud.loginWithPassword(v.email, v.pw);
@@ -993,7 +1062,7 @@ export function renderAccount(el) {
     };
     el.querySelector('#signup-btn').onclick = async () => {
       const v = read(); if (!v) return;
-      if (v.pw.length < 8) { out.textContent = 'Kies een wachtwoord van minstens 8 tekens.'; return; }
+      if (v.pw.length < 8) { out.textContent = 'Kies een wachtwoord van minstens 8 tekens.'; el.querySelector('#login-pw').focus(); return; }
       out.textContent = 'Account aanmaken…';
       try {
         if (await cloud.signUp(v.email, v.pw)) { renderAccount(el); toast('Account aangemaakt'); cloud.syncNow().catch(() => {}); }
@@ -1022,7 +1091,7 @@ export function renderAccount(el) {
     <details id="pw-box" ${cloud.passwordRecovery ? 'open' : ''}>
       <summary>Wachtwoord instellen of wijzigen</summary>
       ${cloud.passwordRecovery ? '<p>Je bent ingelogd via een link. Stel een wachtwoord in, dan kun je voortaan overal gewoon inloggen, ook in de app op je beginscherm.</p>' : ''}
-      <form id="pw-form" novalidate>
+      <form id="pw-form" class="fields-box" novalidate>
         <input type="email" autocomplete="username" value="${esc(st.email)}" hidden>
         <label class="full">Nieuw wachtwoord<input id="new-pw" type="password" autocomplete="new-password" minlength="8"></label>
         <p class="actions"><button class="btn primary" type="submit">Wachtwoord opslaan</button> <span id="pw-status" class="muted"></span></p>

@@ -4,6 +4,7 @@
 import { esc, resizeImage, ensureDecodable } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported, recipeFromSchema } from './parse.js';
 import { fetchPage, fetchImageAsPhoto, ocrUpright, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes, uprightImages, ocrHandwriting } from './importers.js';
+import { stepBar, IMPORT_STEPS } from './render.js';
 import { getAllRecipes } from './db.js';
 import { ownRecipeWords } from './handwriting.js';
 import { aiAvailable, aiExtract } from './ai.js';
@@ -54,8 +55,10 @@ export function renderImport(app, header, initialTab) {
   let busy = false;
 
   app.innerHTML = `
-    ${header('Recept importeren', { back: '#/' })}
+    ${header('Importeer een recept', { back: '#/' })}
     <div class="page import">
+      <nav id="import-steps" aria-label="Stappen"></nav>
+      <h2 id="source-head">Waar staat het recept?</h2>
       <div class="tabs" role="tablist">
         ${TABS.map(([id, label]) => `<button role="tab" class="tab" data-tab="${id}" aria-selected="${id === tab}">${label}</button>`).join('')}
       </div>
@@ -75,7 +78,7 @@ export function renderImport(app, header, initialTab) {
             <li>Open het recept op de website, bijvoorbeeld op ah.nl.</li>
             <li>Kies de bladwijzer <strong>Naar receptenapp</strong>. Er verschijnt een melding rechtsboven.</li>
             <li>Op de Mac: klik op <strong>Open in receptenapp</strong>, dan staat het recept direct klaar.<br>
-                Op de iPad (of als de app op je beginscherm staat): open de app, ga naar <strong>Importeren, Tekst plakken</strong>, tik op <strong>Plakken uit klembord</strong> en dan op <strong>Omzetten naar recept</strong>.</li>
+                Op de iPad (of als de app op je beginscherm staat): open de app, ga naar <strong>Importeer een recept, Tekst plakken</strong>, tik op <strong>Plakken uit klembord</strong> en dan op <strong>Omzetten naar recept</strong>.</li>
           </ol>
           <h4>Installeren op de Mac (Safari, Firefox of Chrome)</h4>
           <ol>
@@ -137,14 +140,14 @@ export function renderImport(app, header, initialTab) {
         <label class="check"><input type="checkbox" id="bulk-skip" checked> Recepten die er al zijn overslaan (zelfde titel of link)</label>
         <ul class="bulk-list" id="bulk-list"></ul>
         <p class="actions" id="bulk-actions">
-          <button class="btn primary big" id="bulk-go" type="button" disabled>Importeren</button>
+          <button class="btn primary big" id="bulk-go" type="button" disabled>Importeer alles</button>
           <button class="btn" id="bulk-stop" type="button" hidden>Stoppen na dit recept</button>
           <button class="btn link" id="bulk-clear" type="button" hidden>Lijst leegmaken</button>
         </p>
         <div class="bulk-summary" id="bulk-summary" hidden></div>
       </section>
 
-      <div class="ai-row">
+      <div class="ai-row" id="ai-row">
         ${ai ? `<label class="check"><input type="checkbox" id="use-ai" ${localStorage.getItem('useAi') === '0' ? '' : 'checked'}> Slim herkennen met Claude</label>
           <span class="muted">Beter bij foto's en rommelige tekst. Kost een paar cent per recept via je eigen sleutel.</span>`
         : `<span class="muted">Tip: met een eigen Claude-sleutel worden foto's van kookboeken veel beter herkend. <a href="#/instellingen">Instellen</a></span>`}
@@ -154,7 +157,7 @@ export function renderImport(app, header, initialTab) {
       <div class="error" id="error" hidden></div>
 
       <section class="review" id="review" hidden>
-        <h2>Gevonden tekst</h2>
+        <h2>Controleer de gevonden tekst</h2>
         <p class="muted">Controleer de tekst en haal weg wat niet bij het recept hoort. Het woord "Ingrediënten" of "Bereiding" op een eigen regel geldt als kopje: wat eronder staat wordt de ingrediëntenlijst of de bereiding.</p>
         <div class="unsure" id="unsure" hidden></div>
         <div class="review-photos" id="review-photos" hidden></div>
@@ -170,6 +173,7 @@ export function renderImport(app, header, initialTab) {
           </div>
         </div>
         <p class="actions">
+          <button class="btn" id="review-back" type="button">Vorige</button>
           <button class="btn primary" id="review-go" type="button">Omzetten naar recept</button>
           ${ai ? '<button class="btn" id="review-ai" type="button">Met Claude omzetten</button>' : ''}
         </p>
@@ -183,11 +187,27 @@ export function renderImport(app, header, initialTab) {
   const reviewText = $('#review-text');
   let reviewContext = {}; // extra info bij de te controleren tekst (bron, foto)
 
+  // Stap 1 = recept kiezen, stap 2 = gevonden tekst controleren. Stap 3 is het receptformulier.
+  let hasReview = false;
+  function showImportStep(n) {
+    const steps = $('#import-steps');
+    steps.innerHTML = stepBar(IMPORT_STEPS, n, hasReview ? [0, 1] : [0]);
+    steps.hidden = n === 0 && tab === 'meerdere'; // meerdere tegelijk gaat in één keer, zonder tussenstappen
+    $('#source-head').hidden = $('.tabs').hidden = $('#ai-row').hidden = n !== 0;
+    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = n !== 0 || p.dataset.panel !== tab; });
+    reviewEl.hidden = n !== 1;
+  }
+  $('#import-steps').onclick = e => {
+    const b = e.target.closest('[data-goto]');
+    if (b && !busy) { setError(''); showImportStep(Number(b.dataset.goto)); }
+  };
+  $('#review-back').onclick = () => { setError(''); showImportStep(0); window.scrollTo(0, 0); };
+
   function showTab(id) {
     tab = id;
     lastTab = id;
     app.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
-    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = p.dataset.panel !== id; });
+    showImportStep(0);
   }
   showTab(tab);
   app.querySelector('.tabs').onclick = e => { const t = e.target.closest('[data-tab]'); if (t) showTab(t.dataset.tab); };
@@ -229,8 +249,9 @@ export function renderImport(app, header, initialTab) {
     $('#photo-pick').hidden = true;
     $('#unsure').hidden = true;
     $('#review-photos').hidden = true;
-    reviewEl.hidden = false;
-    reviewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    hasReview = true;
+    showImportStep(1);
+    window.scrollTo(0, 0);
   }
 
   async function finishFromText(text, ctx = {}) {
@@ -527,7 +548,7 @@ export function renderImport(app, header, initialTab) {
     const c = summary();
     const waiting = c.wait;
     $('#bulk-go').disabled = bulk.running || !waiting;
-    $('#bulk-go').textContent = bulk.running ? 'Bezig met importeren…' : `Importeren${waiting ? ` (${waiting})` : ''}`;
+    $('#bulk-go').textContent = bulk.running ? 'Bezig met importeren…' : `Importeer alles${waiting ? ` (${waiting})` : ''}`;
     $('#bulk-stop').hidden = !bulk.running;
     $('#bulk-clear').hidden = bulk.running || !bulk.items.length;
     const done = !bulk.running && bulk.items.length && !waiting;
