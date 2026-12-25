@@ -222,7 +222,7 @@ export async function renderInvite(app, header, code) {
     <section>
       <h2>${by} voor de kring "${esc(info.circle_name)}"</h2>
       <p>In een kring delen mensen recepten met elkaar. Jouw eigen recepten blijven privé, tenzij je ze zelf deelt.</p>
-      <form id="join" novalidate>
+      <form id="join" class="fields-box" novalidate>
         <label class="full">Jouw naam (zo zien de anderen je)<input id="join-name" maxlength="40" autocomplete="given-name" value="${esc(pendingName(code) || cloud.myName())}" placeholder="bijvoorbeeld: Anna"></label>
         ${loggedIn ? `<p class="actions"><button class="btn primary" type="submit">Lid worden</button> <span class="muted" id="join-status"></span></p>`
           : '<p><strong>Maak hieronder een account (of log in).</strong> Daarna word je meteen lid van de kring.</p>'}

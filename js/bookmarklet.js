@@ -49,7 +49,7 @@ function grab(APP_URL, PREFIX) {
       + '<button id="rbw-close" style="background:#eee;border:0;border-radius:99px;padding:8px 14px;font:inherit;cursor:pointer">Sluiten</button></div>';
     document.body.appendChild(box);
     box.querySelector('#rbw-msg').textContent = (recipe ? '"' + name + '" gevonden. ' : 'Geen standaardrecept gevonden; de tekst van de pagina is meegenomen. ')
-      + (copied ? 'Het staat op je klembord: plak het in de app bij Importeren, Tekst plakken.' : 'Kopiëren lukte niet; gebruik de knop hieronder.');
+      + (copied ? 'Het staat op je klembord: plak het in de app bij Importeer een recept, Tekst plakken.' : 'Kopiëren lukte niet; gebruik de knop hieronder.');
     box.querySelector('#rbw-open').onclick = () => { window.open(APP_URL + '#/importeren?bladwijzer=' + encodeURIComponent(data), '_blank'); box.remove(); };
     box.querySelector('#rbw-close').onclick = () => box.remove();
   };
