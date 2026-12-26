@@ -4,7 +4,7 @@ import {
   scaleIngredient, findDurations, formatClock, resizeImage, debounce, formatNum,
 } from './util.js';
 import { renderCookMode, leaveCookMode } from './cook.js';
-import { renderIngredientList, stepItems, stepBar, IMPORT_STEPS } from './render.js';
+import { renderIngredientList, stepItems, stepBar } from './render.js';
 import { confirmDialog } from './dialog.js';
 import { SAMPLE_RECIPES } from './sample.js';
 import { renderImport, takeImportDraft } from './import.js';
@@ -636,10 +636,9 @@ async function renderEdit(id, draft = null) {
   const stepHead = i => `<div class="full form-step-head"><h2 tabindex="-1">${wizard ? `<small>Stap ${i + 1} van ${FORM_STEPS.length}</small> ` : ''}${FORM_STEPS[i].title}</h2>${wizard ? `<p class="muted">${FORM_STEPS[i].hint}</p>` : ''}</div>`;
 
   app.innerHTML = `
-    ${header(existing ? 'Recept wijzigen' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : draft ? '#/importeren' : '#/',
+    ${header(existing ? 'Recept wijzigen' : draft ? 'Nakijken en opslaan' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : draft ? '#/importeren' : '#/',
       actions: `<button class="btn ${wizard ? '' : 'primary'}" form="edit" type="submit">Opslaan</button>` })}
     <form class="page form" id="edit" autocomplete="off" novalidate>
-      ${draft ? stepBar(IMPORT_STEPS, 2) : ''}
       ${wizard ? '<nav id="wizard-bar" aria-label="Stappen"></nav>' : ''}
       ${draft ? `<div class="full import-banner">Geïmporteerd recept. ${draft._unsure ? 'Ingrediënten en bereiding waren niet goed te onderscheiden, dus alle tekst staat nu bij de bereiding. Verplaats de ingrediënten naar het ingrediëntenveld. ' : ''}Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
       <section class="form-step ${wizard ? '' : 'form-block'}" data-step="0" ${wizard && 0 !== 0 ? 'hidden' : ''}>
