@@ -8,6 +8,7 @@ import { getAllRecipes } from './db.js';
 import { ownRecipeWords } from './handwriting.js';
 import { aiAvailable, aiExtract } from './ai.js';
 import { editImage } from './imageedit.js';
+import { PICTURE_ICON } from './icons.js';
 import { bookmarkletUrl, readBookmarkData } from './bookmarklet.js';
 import { bulkState, addItems, removeItem, runBulk, stopBulk, summary, renderBulkItems } from './bulk.js';
 
@@ -62,7 +63,7 @@ export function renderImport(app, header, initialTab) {
       <div class="error" id="error" role="alert" hidden></div>
       <div id="rescue" hidden>
         ${choiceRow('📋', 'Kopieer de tekst', 'Kopieer het recept op de site en plak het hier', 'href="#/importeren/tekst"')}
-        ${choiceRow('🖼', "Gebruik schermfoto's", 'De app leest de tekst van de foto', 'href="#/importeren/foto"')}
+        ${choiceRow(PICTURE_ICON, "Gebruik schermfoto's", 'De app leest de tekst van de foto', 'href="#/importeren/foto"')}
         ${choiceRow('⭐', 'Gebruik de bladwijzer', 'Eenmalig instellen, handig als je vaak recepten van deze site haalt', 'href="#" id="rescue-bookmark"')}
         <p class="center"><a class="btn link" id="rescue-open" target="_blank" rel="noopener">Open de pagina</a> <button class="btn link" id="rescue-retry" type="button">Andere link proberen</button></p>
       </div>
@@ -116,7 +117,7 @@ export function renderImport(app, header, initialTab) {
         <p>Staat het recept op twee pagina's? Voeg dan beide foto's toe, de app maakt er één recept van.</p>
         <div class="photo-buttons">
           <label class="btn big">📷 Foto maken<input type="file" accept="image/*" capture="environment" id="camera" hidden></label>
-          <label class="btn big">🖼 Kies foto's of schermfoto's<input type="file" accept="image/*" multiple id="pick" hidden></label>
+          <label class="btn big">${PICTURE_ICON} Kies foto's of schermfoto's<input type="file" accept="image/*" multiple id="pick" hidden></label>
         </div>
         <div class="thumbs" id="thumbs"></div>
         <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>

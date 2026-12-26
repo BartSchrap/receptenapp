@@ -8,6 +8,7 @@ import { parseHtml, parseRecipeText, normalizeImported, splitRecipeTexts } from 
 import { fetchPage, fetchImageAsPhoto, ocrUpright, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes, uprightImages, ocrHandwriting } from './importers.js';
 import { ownRecipeWords } from './handwriting.js';
 import { aiExtract } from './ai.js';
+import { SKIP_ICON } from './icons.js';
 
 // De lopende klus blijft bestaan als je even naar een ander scherm gaat.
 const job = { items: [], running: false, stop: false, batch: '', onChange: null };
@@ -17,7 +18,7 @@ const STATUS = {
   busy: ['…', 'Bezig'],
   ok: ['✓', 'Geïmporteerd'],
   check: ['⚠', 'Geïmporteerd, nakijken'],
-  skip: ['⏭', 'Overgeslagen'],
+  skip: [SKIP_ICON, 'Overgeslagen'],
   fail: ['✕', 'Mislukt'],
 };
 
