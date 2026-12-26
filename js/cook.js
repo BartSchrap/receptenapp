@@ -3,6 +3,7 @@ import { esc, findDurations, formatNum } from './util.js';
 import { renderIngredientList, stepItems } from './render.js';
 import { addTimer, openTimerDialog } from './timers.js';
 import { confirmDialog } from './dialog.js';
+import { TIMER_ICON } from './icons.js';
 
 let wakeLock = null;
 let active = false;
@@ -80,7 +81,7 @@ export function renderCookMode(app, r, { onDone }) {
           <button data-a="font-" aria-label="Kleinere letters">A−</button>
           <button data-a="font+" aria-label="Grotere letters">A+</button>
         </div>
-        <button class="btn" data-a="timer">⏱ Timer</button>
+        <button class="btn" data-a="timer">${TIMER_ICON} Timer</button>
       </header>
       <div class="cook-body" id="cook-body"></div>
     </div>`;
@@ -105,7 +106,7 @@ export function renderCookMode(app, r, { onDone }) {
     const d = findDurations(text);
     if (!d.length) return '';
     return `<div class="timer-chips">${d.map(x =>
-      `<button class="chip timer-chip" data-a="start-timer" data-sec="${x.seconds}" data-label="${esc(label)}">⏱ ${esc(x.label)} starten</button>`).join('')}</div>`;
+      `<button class="chip timer-chip" data-a="start-timer" data-sec="${x.seconds}" data-label="${esc(label)}">${TIMER_ICON} ${esc(x.label)} starten</button>`).join('')}</div>`;
   }
 
   function drawOverview() {
