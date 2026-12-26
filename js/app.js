@@ -13,6 +13,7 @@ import { AI_MODELS, aiTestKey } from './ai.js';
 import { editImage } from './imageedit.js';
 import { isGeneratedDescription } from './parse.js';
 import * as cloud from './cloud.js';
+import { shouldWelcome, renderWelcome, renderSignInPage } from './signin.js';
 import { renderCirclesSection, renderCircle, renderInvite, openShareDialog, setupCircles, acceptPendingInvite } from './circles.js';
 
 export const CATEGORIES = ['Ontbijt', 'Lunch', 'Voorgerecht', 'Soep', 'Salade', 'Hoofdgerecht', 'Bijgerecht',
@@ -55,6 +56,14 @@ async function route() {
     if (view === 'bewerk' && id) return renderEdit(decodeURIComponent(id));
     if (view === 'koken' && id) return renderCook(id);
     if (view === 'instellingen') return renderSettings();
+    if (view === 'account-maken' || view === 'inloggen') {
+      const back = params.get('van') === 'instellingen' ? '#/instellingen' : '#/';
+      if (cloud.isLoggedIn()) { location.replace(back); return; }
+      return renderSignInPage(app, header, view === 'inloggen' ? 'login' : 'new', {
+        back,
+        onDone: () => { toast(view === 'inloggen' ? 'Ingelogd' : 'Account gemaakt'); location.hash = back; },
+      });
+    }
     if (view === 'kring' && id) return renderCircle(app, header, decodeURIComponent(id));
     if (view === 'uitnodiging' && id) return renderInvite(app, header, decodeURIComponent(id));
     location.hash = '#/';
@@ -227,8 +236,15 @@ function recipeCard({ r, where }) {
     </div>`;
 }
 
+// Net ingelogd en de recepten uit het account zijn nog onderweg.
+function firstSyncBusy() {
+  const st = cloud.status();
+  return st.loggedIn && !st.lastSync && !st.error;
+}
+
 async function renderList() {
   const all = await loadRecipes();
+  if (shouldWelcome(all)) return renderWelcome(app, header, route);
   const s = searchState;
   const categories = [...new Set([...CATEGORIES.filter(c => all.some(r => r.category === c)), ...uniqueValues(all, 'category')])];
   const cuisines = uniqueValues(all, 'cuisine');
@@ -300,12 +316,17 @@ async function renderList() {
   let visible = [];
   let view = getListView();
   const draw = () => {
+    if (!all.length && firstSyncBusy()) {
+      results.innerHTML = '<div class="empty" data-first-sync><p class="big">Je recepten worden opgehaald…</p><p>Dit kan even duren.</p></div>';
+      return;
+    }
     if (!all.length) {
       results.innerHTML = `
         <div class="empty">
           <p class="big">Nog geen recepten.</p>
           <p>Voeg je eerste recept toe, of laad een paar voorbeeldrecepten om de app uit te proberen.</p>
           <p><a class="btn primary" href="#/nieuw">+ Nieuw recept</a> <a class="btn" href="#/importeren">Importeer een recept</a> <button class="btn" id="load-samples">Voorbeeldrecepten laden</button></p>
+          ${cloud.isLoggedIn() ? '' : '<p><a href="#/account-maken">Account maken</a> of <a href="#/inloggen">inloggen</a></p>'}
         </div>`;
       results.querySelector('#load-samples').onclick = async () => {
         await db.importRecipes(SAMPLE_RECIPES.map(r => ({ ...r, id: db.newId(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })));
@@ -1018,66 +1039,15 @@ async function renderSettings() {
 
 // ---------- Account en synchronisatie ----------
 
-let loginEmail = '';
-let accountMsg = '';
-
 export function renderAccount(el) {
   if (!el || !el.isConnected) return;
   const st = cloud.status();
   if (!st.loggedIn) {
     el.innerHTML = `
-      <h2>Account en synchronisatie</h2>
+      <h2>Account</h2>
       ${cloud.linkLoginError ? `<p class="error">${esc(cloud.linkLoginError)}</p>` : ''}
-      <p>Log in om je recepten veilig in de cloud te bewaren en ze op al je apparaten te hebben. Je recepten blijven privé.</p>
-      <form id="login-form" class="fields-box" novalidate>
-        <label class="full">E-mailadres<input id="login-email" type="email" autocomplete="username" inputmode="email" value="${esc(loginEmail)}" placeholder="naam@voorbeeld.nl"></label>
-        <label class="full">Wachtwoord<input id="login-pw" type="password" autocomplete="current-password" minlength="8" placeholder="Vul je wachtwoord in"><small>Nieuw account? Kies hier zelf een wachtwoord van minstens 8 tekens.</small></label>
-        <label class="check"><input type="checkbox" id="login-show"> Wachtwoord tonen</label>
-        <p class="actions">
-          <button class="btn primary" id="login-btn" type="submit">Inloggen</button>
-          <button class="btn" id="signup-btn" type="button">Account aanmaken</button>
-        </p>
-        <p id="login-status" class="form-status" role="status">${esc(accountMsg)}</p>
-      </form>
-      <p class="muted">Nog geen wachtwoord of vergeten? <button class="btn link" id="link-btn" type="button">Stuur me een inloglink</button>. Open de link op dit apparaat; daarna kun je een wachtwoord instellen.</p>`;
-    const out = el.querySelector('#login-status');
-    el.querySelector('#login-show').onchange = e => { el.querySelector('#login-pw').type = e.target.checked ? 'text' : 'password'; };
-    const read = () => {
-      loginEmail = el.querySelector('#login-email').value.trim();
-      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) { out.textContent = 'Vul een geldig e-mailadres in.'; el.querySelector('#login-email').focus(); return null; }
-      return { email: loginEmail, pw: el.querySelector('#login-pw').value };
-    };
-    el.querySelector('#login-form').onsubmit = async e => {
-      e.preventDefault();
-      const v = read(); if (!v) return;
-      if (!v.pw) { out.textContent = 'Vul je wachtwoord in.'; el.querySelector('#login-pw').focus(); return; }
-      out.textContent = 'Inloggen…';
-      try {
-        await cloud.loginWithPassword(v.email, v.pw);
-        accountMsg = '';
-        renderAccount(el);
-        toast('Ingelogd');
-        cloud.syncNow().catch(() => {});
-      } catch (err) { out.textContent = err.message; }
-    };
-    el.querySelector('#signup-btn').onclick = async () => {
-      const v = read(); if (!v) return;
-      if (v.pw.length < 8) { out.textContent = 'Kies een wachtwoord van minstens 8 tekens.'; el.querySelector('#login-pw').focus(); return; }
-      out.textContent = 'Account aanmaken…';
-      try {
-        if (await cloud.signUp(v.email, v.pw)) { renderAccount(el); toast('Account aangemaakt'); cloud.syncNow().catch(() => {}); }
-        else { accountMsg = 'Bijna klaar: klik op de link in de mail die je net kreeg om je adres te bevestigen. Daarna log je hier in met je wachtwoord.'; out.textContent = accountMsg; }
-      } catch (err) { out.textContent = err.message; }
-    };
-    el.querySelector('#link-btn').onclick = async () => {
-      const v = read(); if (!v) return;
-      out.textContent = 'Versturen…';
-      try {
-        await cloud.sendLoginLink(v.email);
-        accountMsg = 'Inloglink verstuurd. Kijk in je mail (ook bij ongewenst) en open de link op dit apparaat.';
-        out.textContent = accountMsg;
-      } catch (err) { out.textContent = 'Versturen mislukt: ' + err.message; }
-    };
+      <p>Met een account staan je recepten veilig bewaard en heb je ze op al je apparaten. Ze blijven privé, tot je er zelf een deelt.</p>
+      <p class="actions"><a class="btn primary" href="#/account-maken?van=instellingen">Account maken</a> <a class="btn" href="#/inloggen?van=instellingen">Ik heb al een account</a></p>`;
     return;
   }
   const when = st.lastSync ? new Date(st.lastSync).toLocaleString('nl-NL', { dateStyle: 'short', timeStyle: 'short' }) : 'nog niet';
@@ -1119,7 +1089,7 @@ export function renderAccount(el) {
   };
 }
 
-setupCircles({ toast, renderAccount });
+setupCircles({ toast });
 // Nog een openstaande uitnodiging en inmiddels ingelogd (bijv. via de link in een mail)? Dan meteen lid worden.
 setTimeout(() => acceptPendingInvite(), 1500);
 window.addEventListener('sync-status', () => { if (cloud.isLoggedIn() && !location.hash.startsWith('#/uitnodiging/')) acceptPendingInvite(); });
@@ -1130,6 +1100,7 @@ window.addEventListener('sync-status', () => {
     wasLoggedIn = cloud.isLoggedIn();
     renderCirclesSection(document.getElementById('circles'));
   }
+  if (document.querySelector('[data-first-sync]') && !firstSyncBusy()) route(); // eerste keer ophalen is klaar
   const el = document.getElementById('account');
   if (el && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // niet storen tijdens typen
   renderAccount(el);

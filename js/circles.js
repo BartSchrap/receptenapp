@@ -3,10 +3,10 @@
 import * as cloud from './cloud.js';
 import { esc } from './util.js';
 import { confirmDialog } from './dialog.js';
+import { renderSignInForm } from './signin.js';
 // app.js geeft deze door (niet importeren: app.js wordt met ?v=... geladen en zou dan dubbel starten).
 let toast = msg => console.log(msg);
-let renderAccount = () => {};
-export function setupCircles(deps) { ({ toast, renderAccount } = deps); }
+export function setupCircles(deps) { ({ toast } = deps); }
 
 const errText = e => (e instanceof TypeError || !navigator.onLine) ? 'Geen internetverbinding. Kringen beheren kan alleen online.' : e.message;
 
@@ -15,7 +15,7 @@ const errText = e => (e instanceof TypeError || !navigator.onLine) ? 'Geen inter
 export async function renderCirclesSection(el) {
   if (!el) return;
   if (!cloud.isLoggedIn()) {
-    el.innerHTML = `<h2>Kringen</h2><p class="muted">Log hierboven in om recepten te delen met familie of vrienden.</p>`;
+    el.innerHTML = `<h2>Kringen</h2><p class="muted">Maak hierboven een account of log in om recepten te delen met familie of vrienden.</p>`;
     return;
   }
   el.innerHTML = `<h2>Kringen</h2><p class="muted">Laden…</p>`;
@@ -217,32 +217,52 @@ export async function renderInvite(app, header, code) {
     return;
   }
   const by = info.invited_by ? `${esc(info.invited_by)} nodigt je uit` : 'Je bent uitgenodigd';
-  const loggedIn = cloud.isLoggedIn();
+  const nameField = `<label class="full">Je naam<input id="join-name" maxlength="40" autocomplete="given-name" value="${esc(pendingName(code) || cloud.myName())}" placeholder="Zo zien de anderen je"></label>`;
+  if (!cloud.isLoggedIn()) {
+    const draw = mode => {
+      page.classList.add('signin');
+      page.innerHTML = `
+        <h2>${by} voor "${esc(info.circle_name)}"</h2>
+        <p>${mode === 'new' ? 'Maak een account' : 'Log in'}, dan zie je meteen de recepten van deze kring. Jouw eigen recepten blijven privé, tot je er zelf een deelt.</p>
+        <div id="signin"></div>`;
+      let nameInput = null;
+      // Onthouden, zodat lid worden ook lukt als het inloggen via een omweg gaat (bijv. een link in de mail).
+      const remember = () => localStorage.setItem(PENDING, JSON.stringify({ code, name: nameInput.value.trim() }));
+      renderSignInForm(page.querySelector('#signin'), {
+        mode, nameField, suffix: ' en meedoen',
+        before: say => {
+          remember();
+          if (!nameInput.value.trim()) { say('Vul je naam in.', nameInput); return false; }
+          return true;
+        },
+        onSwitch: draw,
+      });
+      nameInput = page.querySelector('#join-name');
+      nameInput.addEventListener('input', remember);
+      remember();
+    };
+    draw('new');
+    const onStatus = async () => {
+      const here = () => location.hash.startsWith(`#/uitnodiging/${code}`);
+      if (here() && !cloud.isLoggedIn()) return;
+      window.removeEventListener('sync-status', onStatus);
+      if (!here()) return;
+      await acceptPendingInvite();
+      if (here()) renderInvite(app, header, code); // lukte niet: toon de knop om het opnieuw te proberen
+    };
+    window.addEventListener('sync-status', onStatus);
+    return;
+  }
   page.innerHTML = `
     <section>
       <h2>${by} voor de kring "${esc(info.circle_name)}"</h2>
       <p>In een kring delen mensen recepten met elkaar. Jouw eigen recepten blijven privé, tenzij je ze zelf deelt.</p>
       <form id="join" class="fields-box" novalidate>
-        <label class="full">Jouw naam (zo zien de anderen je)<input id="join-name" maxlength="40" autocomplete="given-name" value="${esc(pendingName(code) || cloud.myName())}" placeholder="bijvoorbeeld: Anna"></label>
-        ${loggedIn ? `<p class="actions"><button class="btn primary" type="submit">Lid worden</button> <span class="muted" id="join-status"></span></p>`
-          : '<p><strong>Maak hieronder een account (of log in).</strong> Daarna word je meteen lid van de kring.</p>'}
+        ${nameField}
+        <p class="actions"><button class="btn primary" type="submit">Lid worden</button> <span class="muted" id="join-status"></span></p>
       </form>
-    </section>
-    ${loggedIn ? '' : '<section id="account"></section>'}`;
+    </section>`;
   const nameInput = page.querySelector('#join-name');
-  // Onthouden, zodat lid worden ook lukt als het inloggen via een omweg gaat (bijv. een link in de mail).
-  const remember = () => localStorage.setItem(PENDING, JSON.stringify({ code, name: nameInput.value.trim() }));
-  if (!loggedIn) {
-    remember();
-    nameInput.addEventListener('input', remember);
-    renderAccount(page.querySelector('#account'));
-    const onStatus = () => {
-      if (!location.hash.startsWith(`#/uitnodiging/${code}`)) { window.removeEventListener('sync-status', onStatus); return; }
-      if (cloud.isLoggedIn()) { window.removeEventListener('sync-status', onStatus); remember(); acceptPendingInvite(); }
-    };
-    window.addEventListener('sync-status', onStatus);
-    return;
-  }
   page.querySelector('#join').onsubmit = async e => {
     e.preventDefault();
     const name = nameInput.value.trim();
