@@ -574,6 +574,11 @@ input:not([type=checkbox], [type=radio], [type=range]):focus, select:focus, text
 .import .btn.wide { width: 100%; margin: 6px 0; }
 .import h2 small { display: block; font: 700 .85rem var(--font); color: var(--accent2); }
 .import h2 small:empty { display: none; }
-.import [data-photo-step="soort"] .btn.link { white-space: normal; }
+.add-page { margin: 0 0 12px; }
+.kind-pick { display: flex; flex-direction: column; gap: 4px; margin: 16px 0; font-weight: 600; }
+.dish { margin: 16px 0; }
+.dish h3 { margin: 0 0 8px; }
+.more-toggle { display: flex; width: 100%; margin-bottom: 28px; white-space: normal; }
+.more-toggle[hidden] { display: none; }
 .import > .error { margin-top: 0; scroll-margin-top: 90px; }
 .center { text-align: center; }
