@@ -546,3 +546,13 @@ input:not([type=checkbox], [type=radio], [type=range]):focus, select:focus, text
   .main-actions { flex: 1 0 100%; }
   .main-actions .btn { flex: 1 1 auto; }
 }
+
+/* ---------- Blokken bij wijzigen en nakijken ---------- */
+.form-block { background: var(--surface); border: 1.5px solid var(--field-line); border-radius: var(--radius); padding: 0 20px 22px; margin-bottom: 28px; overflow: hidden; }
+.form-block .form-step-head { margin: 0 -20px; padding: 12px 20px; background: var(--accent-soft); border-bottom: 1.5px solid var(--field-line); }
+.form-block .form-step-head h2 { font-size: 1.3rem; }
+.form-block .list-preview { background: var(--bg); }
+@media (max-width: 640px) {
+  .form-block { padding: 0 14px 18px; }
+  .form-block .form-step-head { margin: 0 -14px; padding: 12px 14px; }
+}

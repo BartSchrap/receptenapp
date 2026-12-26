@@ -621,7 +621,7 @@ async function renderEdit(id, draft = null) {
       ${draft ? stepBar(IMPORT_STEPS, 2) : ''}
       ${wizard ? '<nav id="wizard-bar" aria-label="Stappen"></nav>' : ''}
       ${draft ? `<div class="full import-banner">Geïmporteerd recept. ${draft._unsure ? 'Ingrediënten en bereiding waren niet goed te onderscheiden, dus alle tekst staat nu bij de bereiding. Verplaats de ingrediënten naar het ingrediëntenveld. ' : ''}Controleer alles en vul aan waar nodig, en tik dan op Opslaan.${draft.source ? '' : ' Vergeet de bron niet.'}</div>` : ''}
-      <section class="form-step" data-step="0" ${wizard && 0 !== 0 ? 'hidden' : ''}>
+      <section class="form-step ${wizard ? '' : 'form-block'}" data-step="0" ${wizard && 0 !== 0 ? 'hidden' : ''}>
         ${stepHead(0)}
         ${wizard ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het recept</a>, dan hoef je minder te typen.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
@@ -637,7 +637,7 @@ async function renderEdit(id, draft = null) {
       </div>
       </section>
 
-      <section class="form-step" data-step="1" ${wizard && 1 !== 0 ? 'hidden' : ''}>
+      <section class="form-step ${wizard ? '' : 'form-block'}" data-step="1" ${wizard && 1 !== 0 ? 'hidden' : ''}>
         ${stepHead(1)}
       <div class="row">
         <label>Porties<input name="servings" type="number" min="0" step="1" inputmode="numeric" value="${esc(r.servings ?? '')}"></label>
@@ -648,7 +648,7 @@ async function renderEdit(id, draft = null) {
       <div class="full list-preview" id="ing-preview" aria-live="polite"></div>
       </section>
 
-      <section class="form-step" data-step="2" ${wizard && 2 !== 0 ? 'hidden' : ''}>
+      <section class="form-step ${wizard ? '' : 'form-block'}" data-step="2" ${wizard && 2 !== 0 ? 'hidden' : ''}>
         ${stepHead(2)}
       <label class="full">Bereidingsstappen <small>(één stap per regel; nummering gaat automatisch)</small>
         <textarea name="steps" rows="12" placeholder="Breng een grote pan water aan de kook.&#10;Kook de spaghetti in 9 minuten beetgaar.">${esc((r.steps || []).join('\n'))}</textarea></label>
@@ -662,7 +662,7 @@ async function renderEdit(id, draft = null) {
       <label class="full">Benodigdheden <small>(keukengerei, gescheiden door komma's)</small><input name="equipment" value="${esc((r.equipment || []).join(', '))}" placeholder="Bijv. ovenschaal, staafmixer"></label>
       </section>
 
-      <section class="form-step" data-step="3" ${wizard && 3 !== 0 ? 'hidden' : ''}>
+      <section class="form-step ${wizard ? '' : 'form-block'}" data-step="3" ${wizard && 3 !== 0 ? 'hidden' : ''}>
         ${stepHead(3)}
       <label>Categorie<input name="category" list="dl-cat" value="${esc(r.category)}" placeholder="Bijv. Hoofdgerecht"></label>
       <label>Keuken<input name="cuisine" list="dl-cui" value="${esc(r.cuisine)}" placeholder="Bijv. Italiaans"></label>
