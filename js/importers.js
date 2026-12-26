@@ -77,7 +77,7 @@ export async function fetchPage(url, onStatus = () => {}) {
   }
   const err = new Error(blocked
     ? 'Deze website laat de app de pagina niet ophalen. Gebruik de bladwijzer "Naar receptenapp" (uitleg hieronder): open het recept in je browser, tik op de bladwijzer en plak het hier.'
-    : 'De pagina kon niet worden opgehaald. Controleer de link, of kopieer de tekst van het recept en gebruik "Tekst plakken".');
+    : 'De pagina kon niet worden opgehaald. Controleer de link, of kopieer de tekst van het recept en kies "In een mail of notitie".');
   err.blocked = blocked;
   err.details = errors;
   throw err;

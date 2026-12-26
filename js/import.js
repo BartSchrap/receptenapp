@@ -4,7 +4,6 @@
 import { esc, resizeImage, ensureDecodable } from './util.js';
 import { parseHtml, parseRecipeText, normalizeImported, recipeFromSchema } from './parse.js';
 import { fetchPage, fetchImageAsPhoto, ocrUpright, readFile, fileKind, pdfToImages, imageToBase64, getSettings, suggestPhotoCrop, lastTextBoxes, uprightImages, ocrHandwriting } from './importers.js';
-import { stepBar, IMPORT_STEPS } from './render.js';
 import { getAllRecipes } from './db.js';
 import { ownRecipeWords } from './handwriting.js';
 import { aiAvailable, aiExtract } from './ai.js';
@@ -34,51 +33,68 @@ function openDraft(recipe) {
   location.hash = '#/nieuw?import=1';
 }
 
-const TABS = [
-  ['link', 'Link'],
-  ['foto', 'Foto of scan'],
-  ['tekst', 'Tekst plakken'],
-  ['bestand', 'Bestand'],
-  ['meerdere', 'Meerdere tegelijk'],
-];
+// Waar het recept vandaan komt. Zonder keuze (#/importeren) staat de lijst in beeld, daarna heeft elke bron zijn eigen scherm.
+const SOURCES = {
+  link: 'Van een website',
+  foto: 'Van een foto',
+  bestand: 'Uit een bestand',
+  tekst: 'Uit een mail of notitie',
+  meerdere: 'Meerdere recepten tegelijk',
+};
 
-let lastTab = 'link';
+const choiceRow = (icon, title, sub, attrs) => `<a class="choice" ${attrs}><span class="choice-icon" aria-hidden="true">${icon}</span><span><strong>${title}</strong><small>${sub}</small></span><span class="choice-go" aria-hidden="true">›</span></a>`;
 
 export function renderImport(app, header, initialTab) {
   const shared = (() => {
     try { return JSON.parse(sessionStorage.getItem('shareIn')) || null; } catch (e) { return null; }
   })();
   sessionStorage.removeItem('shareIn');
-  let tab = initialTab || (shared ? (shared.url ? 'link' : 'tekst') : lastTab);
+  // Geopend via "Open in receptenapp" (bladwijzer): het recept zit in de link. Lezen voordat het adres verandert.
+  const bmParam = new URLSearchParams(location.hash.split('?')[1] || '').get('bladwijzer');
+  let tab = SOURCES[initialTab] ? initialTab : shared ? (shared.url ? 'link' : 'tekst') : bmParam ? 'tekst' : null;
   const ai = aiAvailable();
   let photos = []; // File-objecten voor tekstherkenning
   let busy = false;
 
   app.innerHTML = `
-    ${header('Importeer een recept', { back: '#/' })}
+    ${header('Recept toevoegen', { back: '#/' })}
     <div class="page import">
-      <nav id="import-steps" aria-label="Stappen"></nav>
-      <h2 id="source-head">Waar staat het recept?</h2>
-      <div class="tabs" role="tablist">
-        ${TABS.map(([id, label]) => `<button role="tab" class="tab" data-tab="${id}" aria-selected="${id === tab}">${label}</button>`).join('')}
+      <div class="error" id="error" role="alert" hidden></div>
+      <div id="rescue" hidden>
+        ${choiceRow('📋', 'Kopieer de tekst', 'Kopieer het recept op de site en plak het hier', 'href="#/importeren/tekst"')}
+        ${choiceRow('🖼', "Gebruik schermfoto's", 'De app leest de tekst van de foto', 'href="#/importeren/foto"')}
+        ${choiceRow('⭐', 'Gebruik de bladwijzer', 'Eenmalig instellen, handig als je vaak recepten van deze site haalt', 'href="#" id="rescue-bookmark"')}
+        <p class="center"><a class="btn link" id="rescue-open" target="_blank" rel="noopener">Open de pagina</a> <button class="btn link" id="rescue-retry" type="button">Andere link proberen</button></p>
       </div>
 
+      <section id="choices">
+        <h2>Waar staat je recept?</h2>
+        ${choiceRow('🌐', 'Op een website', 'Plak de link', 'href="#/importeren/link"')}
+        ${choiceRow('📷', 'In een kookboek of op papier', 'Maak een foto of kies er een', 'href="#/importeren/foto"')}
+        ${choiceRow('📄', 'In een bestand', 'Word, Pages of PDF', 'href="#/importeren/bestand"')}
+        ${choiceRow('📋', 'In een mail of notitie', 'Plak de tekst', 'href="#/importeren/tekst"')}
+        ${choiceRow('✏️', 'In mijn hoofd', 'Typ het zelf in', 'href="#/nieuw"')}
+        <p class="center"><a class="btn link" href="#/importeren/meerdere">${bulkState().running ? 'Bezig met importeren, bekijk de voortgang' : 'Meerdere recepten tegelijk importeren'}</a></p>
+      </section>
+
       <section class="tab-panel" data-panel="link">
-        <p>Plak de link van een recept op een website. De meeste receptensites (zoals Allerhande, 24Kitchen, Leukerecepten en BBC Good Food) worden automatisch herkend.</p>
-        <form id="link-form" class="inline-form">
-          <input type="url" id="url" placeholder="https://…" inputmode="url" autocomplete="off" required value="${esc(shared?.url || '')}">
-          <button class="btn primary" type="submit">Ophalen</button>
+        <h2>Plak de link van het recept</h2>
+        <p>Open het recept in je browser, kopieer het adres en kom hier terug.</p>
+        <p><button class="btn primary big wide" id="paste-url" type="button">Plak de gekopieerde link</button></p>
+        <p class="muted center">of typ het adres</p>
+        <form id="link-form" class="inline-form" novalidate>
+          <input type="url" id="url" placeholder="https://…" aria-label="Adres van het recept" inputmode="url" autocomplete="off" value="${esc(shared?.url || '')}">
+          <button class="btn" type="submit">Ophalen</button>
         </form>
-        <p><button class="btn link" id="paste-url" type="button">Link uit klembord plakken</button></p>
         <details class="bookmark-help" id="bookmark-help">
-          <summary><strong>Lukt het niet bij een site, zoals Albert Heijn?</strong> Gebruik de bladwijzer.</summary>
+          <summary>Hulp voor sites die niet lukken, zoals Albert Heijn</summary>
           <p>Sommige sites (zoals ah.nl) laten de app hun pagina niet ophalen. Met de bladwijzer <strong>Naar receptenapp</strong> neem je het recept over vanuit je eigen browser: hij leest het recept uit de pagina die je open hebt en kopieert het.</p>
           <h4>Zo gebruik je hem</h4>
           <ol>
             <li>Open het recept op de website, bijvoorbeeld op ah.nl.</li>
             <li>Kies de bladwijzer <strong>Naar receptenapp</strong>. Er verschijnt een melding rechtsboven.</li>
             <li>Op de Mac: klik op <strong>Open in receptenapp</strong>, dan staat het recept direct klaar.<br>
-                Op de iPad (of als de app op je beginscherm staat): open de app, ga naar <strong>Importeer een recept, Tekst plakken</strong>, tik op <strong>Plakken uit klembord</strong> en dan op <strong>Omzetten naar recept</strong>.</li>
+                Op de iPad (of als de app op je beginscherm staat): open de app, ga naar <strong>Importeer een recept, Op een website</strong> en tik op <strong>Plak de gekopieerde link</strong>.</li>
           </ol>
           <h4>Installeren op de Mac (Safari, Firefox of Chrome)</h4>
           <ol>
@@ -96,10 +112,11 @@ export function renderImport(app, header, initialTab) {
       </section>
 
       <section class="tab-panel" data-panel="foto">
-        <p>Maak een foto van een kookboekpagina of kies screenshots en foto's. Meerdere foto's van één recept (bijvoorbeeld twee pagina's) worden samengevoegd.</p>
+        <h2>Maak of kies een foto</h2>
+        <p>Staat het recept op twee pagina's? Voeg dan beide foto's toe, de app maakt er één recept van.</p>
         <div class="photo-buttons">
           <label class="btn big">📷 Foto maken<input type="file" accept="image/*" capture="environment" id="camera" hidden></label>
-          <label class="btn big">🖼 Kies foto's of screenshots<input type="file" accept="image/*" multiple id="pick" hidden></label>
+          <label class="btn big">🖼 Kies foto's of schermfoto's<input type="file" accept="image/*" multiple id="pick" hidden></label>
         </div>
         <div class="thumbs" id="thumbs"></div>
         <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>
@@ -110,32 +127,33 @@ export function renderImport(app, header, initialTab) {
           <label class="check"><input type="radio" name="layout" value="single"> Eén pagina</label>
           <label class="check"><input type="radio" name="layout" value="double"> Twee pagina's naast elkaar</label>
         </fieldset>
-        <p><button class="btn primary big" id="ocr-go" type="button" disabled>Recept herkennen</button></p>
+        <p><button class="btn primary big" id="ocr-go" type="button" hidden>Recept herkennen</button></p>
       </section>
 
       <section class="tab-panel" data-panel="tekst">
-        <p>Plak hier de tekst van een recept, bijvoorbeeld uit een e-mail, een notitie of een website. Je kunt hier ook een afbeelding plakken.</p>
-        <textarea id="paste" rows="12" placeholder="Titel&#10;&#10;Ingrediënten&#10;200 g bloem&#10;…&#10;&#10;Bereiding&#10;1. …">${esc(shared?.text || '')}</textarea>
+        <h2>Plak de tekst van het recept</h2>
+        <p>Kopieer het hele recept, dus de titel, de ingrediënten en de bereiding.</p>
+        <p><button class="btn big wide" id="paste-text" type="button">Plak de gekopieerde tekst</button></p>
+        <textarea id="paste" rows="12" aria-label="Tekst van het recept" placeholder="Titel&#10;&#10;Ingrediënten&#10;200 g bloem&#10;…&#10;&#10;Bereiding&#10;1. …">${esc(shared?.text || '')}</textarea>
         <p class="actions">
-          <button class="btn primary" id="text-go" type="button">Omzetten naar recept</button>
-          <button class="btn link" id="paste-text" type="button">Plakken uit klembord</button>
+          <button class="btn primary big wide" id="text-go" type="button">Omzetten naar recept</button>
         </p>
       </section>
 
       <section class="tab-panel" data-panel="bestand">
-        <p>Kies een Word-document (.docx), OpenOffice-document (.odt), Pages-document, PDF, tekstbestand of opgeslagen webpagina. Je kunt een bestand ook hierheen slepen.</p>
-        <label class="btn big">📄 Bestand kiezen<input type="file" id="file" hidden
+        <h2>Kies het bestand met het recept</h2>
+        <label class="btn primary big wide">📄 Bestand kiezen<input type="file" id="file" hidden
           accept=".docx,.odt,.pages,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/vnd.apple.pages,application/x-iwork-pages-sffpages,text/plain,text/html,image/*"></label>
-        <p class="muted">Werkt met Word (.docx), OpenOffice en LibreOffice (.odt), Apple Pages (.pages), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen.</p>
+        <p class="muted">Werkt met Word (.docx), OpenOffice en LibreOffice (.odt), Apple Pages (.pages), PDF (ook gescand), tekst (.txt, .rtf, .md), webpagina's (.html) en afbeeldingen. Op een computer kun je het bestand ook hierheen slepen.</p>
       </section>
 
       <section class="tab-panel" data-panel="meerdere">
         <p>Importeer een hele stapel recepten in één keer: bestanden, foto's en links door elkaar. De recepten worden direct opgeslagen, zonder dat je ze eerst één voor één hoeft te controleren. In het overzicht krijgen ze de markering <b>Nieuw</b>, of <b>Nakijken</b> als de app twijfelt (bijvoorbeeld geen ingrediënten gevonden of een slecht leesbare foto).</p>
-        <p><label class="btn big">📚 Bestanden en foto's kiezen<input type="file" id="bulk-files" multiple hidden
+        <p><label class="btn primary big wide">📚 Bestanden en foto's kiezen<input type="file" id="bulk-files" multiple hidden
           accept=".docx,.odt,.pages,.pdf,.txt,.md,.rtf,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/vnd.apple.pages,text/plain,text/html,image/*"></label></p>
         <label class="full">Links <small>(één per regel)</small><textarea id="bulk-links" rows="4" placeholder="https://www.24kitchen.nl/recepten/...&#10;https://www.leukerecepten.nl/recepten/..."></textarea></label>
         <p class="actions"><button class="btn" id="bulk-add-links" type="button">Links toevoegen</button></p>
-        <p class="muted">Eén foto is één recept; staat een recept op twee foto's, gebruik dan "Foto of scan". Een document met meerdere recepten wordt automatisch opgesplitst.</p>
+        <p class="muted">Eén foto is één recept; staat een recept op twee foto's, kies dan "In een kookboek of op papier". Een document met meerdere recepten wordt automatisch opgesplitst.</p>
         <label class="check"><input type="checkbox" id="bulk-hand"> De foto's zijn handgeschreven recepten</label>
         <label class="check"><input type="checkbox" id="bulk-skip" checked> Recepten die er al zijn overslaan (zelfde titel of link)</label>
         <ul class="bulk-list" id="bulk-list"></ul>
@@ -150,11 +168,10 @@ export function renderImport(app, header, initialTab) {
       <div class="ai-row" id="ai-row">
         ${ai ? `<label class="check"><input type="checkbox" id="use-ai" ${localStorage.getItem('useAi') === '0' ? '' : 'checked'}> Slim herkennen met Claude</label>
           <span class="muted">Beter bij foto's en rommelige tekst. Kost een paar cent per recept via je eigen sleutel.</span>`
-        : `<span class="muted">Tip: met een eigen Claude-sleutel worden foto's van kookboeken veel beter herkend. <a href="#/instellingen">Instellen</a></span>`}
+        : `<span class="muted">Leest de app je foto's niet goed? Met een eigen Claude-sleutel gaat het veel beter. <a href="#/instellingen">Instellen</a></span>`}
       </div>
 
       <div class="status" id="status" hidden role="status"><span class="spinner" aria-hidden="true"></span><span id="status-text"></span></div>
-      <div class="error" id="error" hidden></div>
 
       <section class="review" id="review" hidden>
         <h2>Controleer de gevonden tekst</h2>
@@ -187,30 +204,50 @@ export function renderImport(app, header, initialTab) {
   const reviewText = $('#review-text');
   let reviewContext = {}; // extra info bij de te controleren tekst (bron, foto)
 
-  // Stap 1 = recept kiezen, stap 2 = gevonden tekst controleren. Stap 3 is het receptformulier.
-  let hasReview = false;
-  function showImportStep(n) {
-    const steps = $('#import-steps');
-    steps.innerHTML = stepBar(IMPORT_STEPS, n, hasReview ? [0, 1] : [0]);
-    steps.hidden = n === 0 && tab === 'meerdere'; // meerdere tegelijk gaat in één keer, zonder tussenstappen
-    $('#source-head').hidden = $('.tabs').hidden = $('#ai-row').hidden = n !== 0;
-    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = n !== 0 || p.dataset.panel !== tab; });
-    reviewEl.hidden = n !== 1;
+  // Drie standen: de keuzelijst (tab = null), het scherm van één bron, en de gevonden tekst controleren.
+  let reviewing = false;
+  const backLink = app.querySelector('.topbar a');
+  function show(review = false) {
+    reviewing = review;
+    app.querySelector('.topbar h1').textContent = review ? 'Tekst controleren' : tab ? SOURCES[tab] : 'Recept toevoegen';
+    backLink.setAttribute('href', tab ? '#/importeren' : '#/');
+    $('#rescue').hidden = true;
+    $('#choices').hidden = !!tab || review;
+    // Zonder sleutel is de tip alleen nuttig bij foto's.
+    $('#ai-row').hidden = review || !tab || (!ai && tab !== 'foto');
+    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = review || p.dataset.panel !== tab; });
+    reviewEl.hidden = !review;
   }
-  $('#import-steps').onclick = e => {
-    const b = e.target.closest('[data-goto]');
-    if (b && !busy) { setError(''); showImportStep(Number(b.dataset.goto)); }
-  };
-  $('#review-back').onclick = () => { setError(''); showImportStep(0); window.scrollTo(0, 0); };
+  function closeReview() { setError(''); show(); window.scrollTo(0, 0); }
+  $('#review-back').onclick = closeReview;
+  // Terug vanuit de controle gaat naar het scherm met je foto's of link, niet helemaal naar de keuzelijst.
+  backLink.onclick = e => { if (reviewing) { e.preventDefault(); if (!busy) closeReview(); } };
 
   function showTab(id) {
     tab = id;
-    lastTab = id;
-    app.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
-    showImportStep(0);
+    if (id) history.replaceState(null, '', `#/importeren/${id}`); // zodat Terug naar de keuzelijst gaat
+    show();
   }
   showTab(tab);
-  app.querySelector('.tabs').onclick = e => { const t = e.target.closest('[data-tab]'); if (t) showTab(t.dataset.tab); };
+
+  // Een link lukt niet: laat zien wat dan wel werkt, in plaats van alleen een foutmelding.
+  function showRescue(url, blocked, details) {
+    setError(blocked ? 'Deze site laat zich niet uitlezen. Dat ligt niet aan jou. Zo lukt het wel:'
+      : 'Het recept kon niet van deze pagina worden gehaald. Klopt de link? Dan lukt het zo:', details);
+    app.querySelector('[data-panel="link"]').hidden = true;
+    $('#ai-row').hidden = true;
+    $('#rescue').hidden = false;
+    $('#rescue-open').setAttribute('href', url);
+    window.scrollTo(0, 0);
+  }
+  $('#rescue-retry').onclick = () => { setError(''); show(); $('#url').value = ''; $('#url').focus(); };
+  $('#rescue-bookmark').onclick = e => {
+    e.preventDefault();
+    setError('');
+    show();
+    $('#bookmark-help').open = true;
+    $('#bookmark-help').scrollIntoView();
+  };
 
   const useAi = () => {
     const box = $('#use-ai');
@@ -225,6 +262,7 @@ export function renderImport(app, header, initialTab) {
   function setError(msg, details) {
     errorEl.hidden = !msg;
     errorEl.innerHTML = msg ? `<p>${esc(msg)}</p>${details && details.length ? `<details><summary>Details</summary><ul>${details.map(d => `<li>${esc(d)}</li>`).join('')}</ul></details>` : ''}` : '';
+    if (msg) errorEl.scrollIntoView({ block: 'nearest' }); // staat bovenaan, dus zorgen dat je hem ziet
   }
   async function run(fn) {
     if (busy) return;
@@ -235,7 +273,8 @@ export function renderImport(app, header, initialTab) {
       await fn();
     } catch (e) {
       console.error(e);
-      setError(e.message || String(e), e.details);
+      if (e.rescueUrl) showRescue(e.rescueUrl, e.blocked, e.details);
+      else setError(e.message || String(e), e.details);
     } finally {
       busy = false;
       app.querySelector('.import')?.classList.remove('busy');
@@ -249,8 +288,7 @@ export function renderImport(app, header, initialTab) {
     $('#photo-pick').hidden = true;
     $('#unsure').hidden = true;
     $('#review-photos').hidden = true;
-    hasReview = true;
-    showImportStep(1);
+    show(true);
     window.scrollTo(0, 0);
   }
 
@@ -278,7 +316,10 @@ export function renderImport(app, header, initialTab) {
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     let parsed;
     try { parsed = new URL(url); } catch (e) { throw new Error('Dit is geen geldige link.'); }
-    const html = await fetchPage(parsed.href, setStatus);
+    showTab('link');
+    $('#url').value = parsed.href;
+    if (!navigator.onLine) throw new Error('Je hebt geen internetverbinding. Probeer het opnieuw als je weer online bent.');
+    const html = await fetchPage(parsed.href, setStatus).catch(e => { e.rescueUrl = parsed.href; throw e; });
     setStatus('Recept zoeken op de pagina…');
     const res = parseHtml(html, parsed.href);
     if (res.recipe) {
@@ -295,22 +336,27 @@ export function renderImport(app, header, initialTab) {
     if (res.imageUrl) { setStatus('Foto ophalen…'); photo = await fetchImageAsPhoto(res.imageUrl); }
     const ctx = { source: parsed.href, photo, title: res.title };
     if (useAi() && res.text) return finishWithAi({ text: res.text, pageUrl: parsed.href }, ctx);
-    if (!res.text) throw new Error('Op deze pagina is geen recept gevonden.');
+    if (!res.text) throw Object.assign(new Error('Op deze pagina is geen recept gevonden.'), { rescueUrl: parsed.href });
     setError('Deze website geeft het recept niet in een standaardvorm door. Hieronder staat de tekst van de pagina; haal weg wat niet bij het recept hoort en zet het om.');
     showReview(res.text, ctx);
   }
 
   $('#link-form').onsubmit = e => {
     e.preventDefault();
+    if (!$('#url').value.trim()) { setError('Plak of typ eerst het adres van het recept.'); $('#url').focus(); return; }
     run(() => importUrl($('#url').value));
   };
   $('#paste-url').onclick = async () => {
-    try {
-      const t = await navigator.clipboard.readText();
-      const m = t.match(/https?:\/\/\S+/);
-      $('#url').value = m ? m[0] : t.trim();
-      if (m) run(() => importUrl(m[0]));
-    } catch (e) { setError('Plakken lukt niet automatisch. Houd je vinger in het veld en kies "Plak".'); }
+    setError('');
+    let t = '';
+    try { t = await navigator.clipboard.readText(); }
+    catch (e) { setError('Plakken lukt niet automatisch. Houd je vinger in het veld en kies "Plak".'); $('#url').focus(); return; }
+    const bm = readBookmarkData(t);
+    if (bm) { run(() => importBookmark(bm)); return; }
+    const m = t.match(/https?:\/\/\S+/);
+    if (!m) { setError('Er staat geen link op je klembord. Kopieer eerst het adres van het recept in je browser.'); return; }
+    $('#url').value = m[0];
+    run(() => importUrl(m[0]));
   };
 
   // ---------- Foto's ----------
@@ -323,7 +369,7 @@ export function renderImport(app, header, initialTab) {
   function drawThumbs() {
     thumbs.innerHTML = photos.map((f, i) => `<figure><button type="button" class="thumb-edit" data-edit="${i}" aria-label="Foto ${i + 1} bijsnijden of draaien"><img src="${URL.createObjectURL(f)}" alt=""><span>✎ Bewerk</span></button><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
     $('#thumbs-hint').hidden = !photos.length;
-    $('#ocr-go').disabled = !photos.length;
+    $('#ocr-go').hidden = !photos.length;
     drawPhotoOptions();
   }
   thumbs.onclick = async e => {
@@ -488,7 +534,6 @@ export function renderImport(app, header, initialTab) {
     const ctx = { source: bm.url || '', photo, title: bm.title || '' };
     if (!bm.text) throw new Error('De bladwijzer vond op deze pagina geen recept.');
     if (useAi()) return finishWithAi({ text: bm.text, pageUrl: bm.url || '' }, ctx);
-    showTab('tekst');
     setError('Deze website geeft het recept niet in een standaardvorm door. Hieronder staat de tekst van de pagina; haal weg wat niet bij het recept hoort en zet het om.');
     showReview(bm.text, ctx);
   }
@@ -501,16 +546,14 @@ export function renderImport(app, header, initialTab) {
     try { await navigator.clipboard.writeText(bmUrl); $('#bm-copy-status').textContent = 'Gekopieerd.'; }
     catch (e) { $('#bm-copy-status').textContent = 'Kopiëren lukte niet.'; }
   };
-  // Geopend via "Open in receptenapp": het recept zit in de link.
-  const bmParam = new URLSearchParams(location.hash.split('?')[1] || '').get('bladwijzer');
   if (bmParam) {
-    history.replaceState(null, '', '#/importeren/tekst');
     const bm = readBookmarkData(bmParam);
     if (bm) run(() => importBookmark(bm));
   }
 
   // ---------- Bestanden ----------
   async function importFile(file) {
+    showTab('bestand');
     const res = await readFile(file, setStatus);
     if (res.images) return importImages(res.images);
     if (res.html) {
@@ -561,7 +604,7 @@ export function renderImport(app, header, initialTab) {
       if (c.fail) bits.push(`${c.fail} mislukt`);
       sumEl.innerHTML = `<p><b>Klaar.</b> ${esc(bits.join(', '))}.</p>
         ${c.recipes ? '<p><button class="btn primary" id="bulk-show" type="button">Bekijk de geïmporteerde recepten</button></p>' : ''}
-        ${c.fail ? '<p class="muted">Mislukte bestanden kun je los importeren via de andere tabbladen, en dan zelf de tekst controleren.</p>' : ''}`;
+        ${c.fail ? '<p class="muted">Mislukte bestanden kun je los importeren via Importeer een recept, en dan zelf de tekst controleren.</p>' : ''}`;
       const show = $('#bulk-show');
       if (show) show.onclick = () => { sessionStorage.setItem('listImportFilter', 'new'); location.hash = '#/'; };
     }
@@ -598,7 +641,7 @@ export function renderImport(app, header, initialTab) {
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) {
       const url = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
-      if (/^https?:\/\//.test(url)) { showTab('link'); $('#url').value = url.trim(); run(() => importUrl(url)); }
+      if (/^https?:\/\//.test(url)) { run(() => importUrl(url)); }
       return;
     }
     if (tab === 'meerdere' || files.length > 1 && !files.every(f => fileKind(f) === 'image')) { addBulkFiles(files); return; }

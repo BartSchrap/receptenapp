@@ -10,9 +10,9 @@ Eigen receptenverzameling als web-app (PWA). Werkt op iPad, iPhone en computer, 
 - Back-up downloaden en terugzetten (JSON).
 - Recepten importeren (nieuw in 0.2):
   - **Link**: leest het recept van receptensites (schema.org/JSON-LD). Ophalen gaat via gratis doorgeefdiensten (r.jina.ai, allorigins, codetabs) omdat browsers andere sites niet direct mogen uitlezen; een eigen dienst kan in Instellingen. Sommige sites (zoals Albert Heijn) blokkeren dit; dan tekst plakken of screenshots gebruiken.
-  - **Foto of scan**: tekstherkenning in de browser met Tesseract (Nederlands), ook meerdere pagina's.
+  - **Kookboek of papier (foto of scan)**: tekstherkenning in de browser met Tesseract (Nederlands), ook meerdere pagina's.
   - **Handgeschreven recepten** (nieuw in 0.9): vink "Handgeschreven recept" aan bij een foto. Een groter leesmodel, een woordenlijst en `js/handwriting.js` verbeteren leesfouten en scheiden ingrediënten en bereiding. Altijd nakijken; de foto staat naast de tekst.
-  - **Tekst plakken** en **bestanden**: Word (.docx), OpenOffice/LibreOffice (.odt), Apple Pages (.pages, nieuw in 0.4), PDF (ook gescand), .txt, .rtf, .md en .html.
+  - **Mail of notitie (tekst plakken)** en **bestanden**: Word (.docx), OpenOffice/LibreOffice (.odt), Apple Pages (.pages, nieuw in 0.4), PDF (ook gescand), .txt, .rtf, .md en .html.
   - Optioneel **Claude** met een eigen API-sleutel (Instellingen) voor betere herkenning van kookboekfoto's en rommelige tekst.
   - Foto's bijsnijden, een kwartslag draaien en rechtzetten (ook bij de receptfoto, nieuw in 0.3).
   - Alles komt eerst als concept in het receptformulier, zodat je het kunt controleren voor je opslaat.
