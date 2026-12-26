@@ -206,6 +206,10 @@ function viewToggle(view) {
   </div>`;
 }
 
+// Prullenbak als eigen tekening: de emoji 🗑 wordt niet in elke browser als plaatje getoond.
+// Opmaak zit in de svg zelf, zodat het icoon ook klopt met een oudere stylesheet uit de cache.
+const TRASH_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
+
 function recipeCard({ r, where }) {
   const t = totalTime(r);
   const foreign = cloud.isForeign(r);
@@ -231,7 +235,7 @@ function recipeCard({ r, where }) {
       </div>
     </a>
     ${selection ? (foreign ? '' : `<span class="card-pick" aria-hidden="true">${picked ? '✓' : ''}</span>`) : foreign ? '' : `<span class="card-tools">
-      <button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">🗑</button>
+      <button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">${TRASH_ICON}</button>
       ${cloud.isLoggedIn() ? `<button type="button" class="icon-btn card-share" data-share="${esc(r.id)}" aria-label="${esc(r.title)} delen" title="Delen met een kring">👥</button>` : ''}</span>`}
     </div>`;
 }
@@ -503,7 +507,7 @@ async function renderDetail(id) {
     ${header(r.title, { back: '#/', actions: `
       <button class="icon-btn fav ${r.favorite ? 'on' : ''}" id="fav" aria-pressed="${!!r.favorite}" aria-label="Favoriet">♥</button>
       ${foreign ? '<button class="btn" id="copy">Kopie maken</button>' : `
-      <button class="icon-btn trash" id="delete-top" aria-label="Recept verwijderen" title="Recept verwijderen">🗑</button>
+      <button class="icon-btn trash" id="delete-top" aria-label="Recept verwijderen" title="Recept verwijderen">${TRASH_ICON}</button>
       ${cloud.isLoggedIn() ? '<button class="btn" id="share">Delen</button>' : ''}
       <a class="btn" href="#/bewerk/${encodeURIComponent(r.id)}">Wijzigen</a>`}
       <a class="btn primary" href="#/koken/${encodeURIComponent(r.id)}">Kookmodus</a>` })}
