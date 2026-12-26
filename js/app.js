@@ -619,13 +619,6 @@ const FORM_STEPS = [
   { label: 'Bereiding', title: 'Bereiding', hint: 'Hoe maak je het, en hoe lang duurt het?' },
   { label: 'Extra', title: 'Extra informatie', hint: 'Alles hier is optioneel. Het helpt om het recept later terug te vinden.' },
 ];
-// Dezelfde stappen als je een geïmporteerd recept nakijkt.
-const CHECK_STEPS = [
-  { title: 'Kloppen de naam en de foto?', hint: 'Pas aan wat niet goed is overgenomen.' },
-  { title: 'Kloppen de ingrediënten?', hint: 'Let vooral op de hoeveelheden en het aantal personen.' },
-  { title: 'Klopt de bereiding?', hint: 'Elke stap staat op een eigen regel.' },
-  { title: 'Wil je nog iets toevoegen?', hint: 'Alles hier is optioneel. Het helpt om het recept later terug te vinden.' },
-];
 
 async function renderEdit(id, draft = null) {
   const existing = id ? await db.getRecipe(id) : null;
@@ -639,21 +632,20 @@ async function renderEdit(id, draft = null) {
   const cats = [...new Set([...CATEGORIES, ...uniqueValues(all, 'category')])];
   const cuis = [...new Set([...CUISINES, ...uniqueValues(all, 'cuisine')])];
 
-  // Nieuw en geïmporteerd gaat stap voor stap; bij wijzigen staat alles onder elkaar.
-  // Bij een geïmporteerd recept kom je pas na een oké in de volgende stap.
-  const wizard = !existing;
-  const checkHint = i => i === 3 && !draft.source ? 'Alles hier is optioneel, maar vul in elk geval de bron in. Dan weet je later waar het recept vandaan komt.' : CHECK_STEPS[i].hint;
-  const stepHead = i => `<div class="full form-step-head"><h2 tabindex="-1">${wizard ? `<small>${draft ? 'Nakijken' : 'Stap'} ${i + 1} van ${FORM_STEPS.length}</small> ` : ''}${draft ? CHECK_STEPS[i].title : FORM_STEPS[i].title}</h2>${wizard ? `<p class="muted">${draft ? checkHint(i) : FORM_STEPS[i].hint}</p>` : ''}</div>`;
+  // Een nieuw recept voer je stap voor stap in; bij wijzigen of nakijken staat alles onder elkaar.
+  const wizard = !existing && !draft;
+  const stepHead = i => `<div class="full form-step-head"><h2 tabindex="-1">${wizard ? `<small>Stap ${i + 1} van ${FORM_STEPS.length}</small> ` : ''}${FORM_STEPS[i].title}</h2>${wizard ? `<p class="muted">${FORM_STEPS[i].hint}</p>` : ''}</div>`;
 
   app.innerHTML = `
     ${header(existing ? 'Recept wijzigen' : draft ? 'Nakijken en opslaan' : 'Nieuw recept', { back: existing ? `#/recept/${encodeURIComponent(r.id)}` : draft ? '#/importeren' : '#/',
-      actions: `<button class="btn ${wizard ? '' : 'primary'}" form="edit" type="submit" id="save-top" ${draft ? 'hidden' : ''}>Opslaan</button>` })}
+      actions: `<button class="btn ${wizard ? '' : 'primary'}" form="edit" type="submit" id="save-top">Opslaan</button>` })}
     <form class="page form" id="edit" autocomplete="off" novalidate>
       ${wizard ? '<nav id="wizard-bar" aria-label="Stappen"></nav>' : ''}
-      ${draft && draft._unsure ? '<div class="full import-banner">De app kon de ingrediënten en de bereiding niet goed uit elkaar houden. Alle tekst staat nu bij de bereiding. Verplaats de ingrediënten zelf naar stap 2.</div>' : ''}
+      ${draft && draft._unsure ? '<div class="full import-banner">De app kon de ingrediënten en de bereiding niet goed uit elkaar houden. Alle tekst staat nu bij de bereiding. Verplaats de ingrediënten zelf naar het blok Ingrediënten.</div>'
+        : draft ? '<p class="full">Klopt alles? Pas aan wat niet goed is overgenomen en sla het recept op.</p>' : ''}
       <section class="form-step ${wizard ? '' : 'form-block'}" data-step="0" ${wizard && 0 !== 0 ? 'hidden' : ''}>
         ${stepHead(0)}
-        ${wizard && !draft ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het recept</a>, dan hoef je minder te typen.</p>' : ''}
+        ${wizard ? '<p class="full muted">Recept van een website, foto of document? <a href="#/importeren">Importeer het recept</a>, dan hoef je minder te typen.</p>' : ''}
       <label class="full">Titel *<input name="title" required value="${esc(r.title)}" placeholder="Bijv. Lasagne van oma"></label>
       <label class="full">Beschrijving <small>(inleiding of verhaal bij het recept)</small><textarea name="description" rows="${Math.min(14, Math.max(3, Math.ceil(((isGeneratedDescription(r.description) ? '' : r.description) || '').length / 70) + 1))}" placeholder="Waar komt het recept vandaan, wat maakt het bijzonder…">${esc(isGeneratedDescription(r.description) ? '' : (r.description || ''))}</textarea></label>
 
@@ -692,7 +684,8 @@ async function renderEdit(id, draft = null) {
       <label class="full">Benodigdheden <small>(keukengerei, gescheiden door komma's)</small><input name="equipment" value="${esc((r.equipment || []).join(', '))}" placeholder="Bijv. ovenschaal, staafmixer"></label>
       </section>
 
-      <section class="form-step ${wizard ? '' : 'form-block'}" data-step="3" ${wizard && 3 !== 0 ? 'hidden' : ''}>
+      ${draft ? `<button class="btn big full more-toggle" id="more-toggle" type="button">+ Extra toevoegen, zoals ${draft.source ? 'categorie en notities' : 'bron, categorie en notities'}</button>` : ''}
+      <section class="form-step ${wizard ? '' : 'form-block'}" data-step="3" ${wizard || draft ? 'hidden' : ''}>
         ${stepHead(3)}
       <label>Categorie<input name="category" list="dl-cat" value="${esc(r.category)}" placeholder="Bijv. Hoofdgerecht"></label>
       <label>Keuken<input name="cuisine" list="dl-cui" value="${esc(r.cuisine)}" placeholder="Bijv. Italiaans"></label>
@@ -794,28 +787,31 @@ async function renderEdit(id, draft = null) {
     const href = e.currentTarget.getAttribute('href');
     if (await confirmDialog('Je wijzigingen zijn nog niet opgeslagen. Weggooien?', { ok: 'Weggooien', cancel: 'Verder bewerken', danger: true })) location.hash = href;
   };
+  // Bij nakijken staat de extra informatie ingeklapt: die is optioneel.
+  if (draft) app.querySelector('#more-toggle').onclick = e => {
+    e.currentTarget.hidden = true;
+    const extra = app.querySelector('.form-step[data-step="3"]');
+    extra.hidden = false;
+    extra.querySelector('h2').focus();
+  };
   if (draft) app.querySelector('.topbar a').onclick = async e => {
     e.preventDefault();
-    if (step > 0) { showStep(step - 1); return; }
     if (await confirmDialog('Dit recept is nog niet opgeslagen. Weggooien?', { ok: 'Weggooien', cancel: 'Verder nakijken', danger: true })) location.hash = '#/importeren';
   };
   const delEdit = app.querySelector('#delete-edit');
   if (delEdit) delEdit.onclick = () => deleteWithConfirm(r);
 
   let step = 0;
-  let reached = 0; // verste stap waar je bij een geïmporteerd recept al oké op gaf
   function showStep(n, focus = true) {
     step = n;
-    reached = Math.max(reached, n);
     app.querySelectorAll('.form-step').forEach(s => { s.hidden = Number(s.dataset.step) !== n; });
-    app.querySelector('#wizard-bar').innerHTML = stepBar(FORM_STEPS.map(s => s.label), n, FORM_STEPS.map((s, i) => i).filter(i => !draft || i <= reached));
+    app.querySelector('#wizard-bar').innerHTML = stepBar(FORM_STEPS.map(s => s.label), n, FORM_STEPS.map((s, i) => i));
     const last = n === FORM_STEPS.length - 1;
     app.querySelector('#step-prev').hidden = n === 0;
     const next = app.querySelector('#step-next');
     next.hidden = last;
-    if (!last) next.textContent = `${draft ? 'Oké, volgende' : 'Volgende'}: ${FORM_STEPS[n + 1].label.toLowerCase()}`;
+    if (!last) next.textContent = `Volgende: ${FORM_STEPS[n + 1].label.toLowerCase()}`;
     app.querySelector('#save-main').hidden = !last;
-    if (draft) app.querySelector('#save-top').hidden = !last;
     if (focus) {
       window.scrollTo(0, 0);
       app.querySelector(`.form-step[data-step="${n}"] h2`).focus({ preventScroll: true });
