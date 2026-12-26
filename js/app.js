@@ -210,6 +210,9 @@ function viewToggle(view) {
 // Opmaak zit in de svg zelf, zodat het icoon ook klopt met een oudere stylesheet uit de cache.
 const TRASH_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
 
+// Twee mensen in één effen kleur (petrol, net als de accentknoppen), voor delen met een kring.
+const shareIcon = (size, style = '') => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent2);${style}" aria-hidden="true"><circle cx="8.5" cy="8" r="3.7"/><path d="M1.5 19.5v-1.7c0-3 3.1-4.6 7-4.6s7 1.6 7 4.6v1.7z"/><path d="M14 4.7a3.7 3.7 0 1 1 0 6.6 5.6 5.6 0 0 0 0-6.6z"/><path d="M15.4 13.2c4 0 7.1 1.6 7.1 4.6v1.7h-5.2v-1.7c0-1.9-.7-3.4-1.9-4.6z"/></svg>`;
+
 function recipeCard({ r, where }) {
   const t = totalTime(r);
   const foreign = cloud.isForeign(r);
@@ -230,13 +233,13 @@ function recipeCard({ r, where }) {
           ${stars(r.rating)}
         </div>
         ${foreign ? `<div class="card-source shared-by">Van ${esc(cloud.ownerName(r))}</div>` : r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
-        ${sharedIn.length ? `<div class="card-shared" title="Gedeeld met ${esc(sharedIn.join(', '))}">👥 ${esc(sharedIn.join(', '))}</div>` : ''}
+        ${sharedIn.length ? `<div class="card-shared" title="Gedeeld met ${esc(sharedIn.join(', '))}">${shareIcon(16, 'vertical-align:-3px')} ${esc(sharedIn.join(', '))}</div>` : ''}
         ${where && where.length && searchState.q ? `<div class="card-where">Gevonden in: ${esc(where.join(', '))}</div>` : ''}
       </div>
     </a>
     ${selection ? (foreign ? '' : `<span class="card-pick" aria-hidden="true">${picked ? '✓' : ''}</span>`) : foreign ? '' : `<span class="card-tools">
       <button type="button" class="icon-btn trash card-delete" data-delete="${esc(r.id)}" aria-label="${esc(r.title)} verwijderen" title="Recept verwijderen">${TRASH_ICON}</button>
-      ${cloud.isLoggedIn() ? `<button type="button" class="icon-btn card-share" data-share="${esc(r.id)}" aria-label="${esc(r.title)} delen" title="Delen met een kring">👥</button>` : ''}</span>`}
+      ${cloud.isLoggedIn() ? `<button type="button" class="icon-btn card-share" data-share="${esc(r.id)}" aria-label="${esc(r.title)} delen" title="Delen met een kring">${shareIcon(24)}</button>` : ''}</span>`}
     </div>`;
 }
 
