@@ -7,6 +7,7 @@ import { fetchPage, fetchImageAsPhoto, ocrUpright, readFile, fileKind, pdfToImag
 import { getAllRecipes } from './db.js';
 import { ownRecipeWords } from './handwriting.js';
 import { aiAvailable, aiExtract } from './ai.js';
+import { confirmDialog } from './dialog.js';
 import { editImage } from './imageedit.js';
 import { bookmarkletUrl, readBookmarkData } from './bookmarklet.js';
 import { bulkState, addItems, removeItem, runBulk, stopBulk, summary, renderBulkItems } from './bulk.js';
@@ -53,7 +54,7 @@ export function renderImport(app, header, initialTab) {
   const bmParam = new URLSearchParams(location.hash.split('?')[1] || '').get('bladwijzer');
   let tab = SOURCES[initialTab] ? initialTab : shared ? (shared.url ? 'link' : 'tekst') : bmParam ? 'tekst' : null;
   const ai = aiAvailable();
-  let photos = []; // File-objecten voor tekstherkenning
+  let photos = []; // { orig, file }: de gekozen foto en de bijgesneden versie voor tekstherkenning
   let busy = false;
 
   app.innerHTML = `
@@ -112,22 +113,29 @@ export function renderImport(app, header, initialTab) {
       </section>
 
       <section class="tab-panel" data-panel="foto">
-        <h2>Maak of kies een foto</h2>
-        <p>Staat het recept op twee pagina's? Voeg dan beide foto's toe, de app maakt er één recept van.</p>
-        <div class="photo-buttons">
-          <label class="btn big">📷 Foto maken<input type="file" accept="image/*" capture="environment" id="camera" hidden></label>
-          <label class="btn big">🖼 Kies foto's of schermfoto's<input type="file" accept="image/*" multiple id="pick" hidden></label>
+        <input type="file" accept="image/*" capture="environment" id="camera" hidden>
+        <input type="file" accept="image/*" multiple id="pick" hidden>
+        <div data-photo-step="kies">
+          <h2><small>Stap 1</small> Maak of kies een foto</h2>
+          <p>Zorg voor goed licht en houd je toestel recht boven het recept. Hierna snijd je de foto bij.</p>
+          <label class="btn primary big wide" for="camera">📷 Foto maken</label>
+          <label class="btn big wide" for="pick">🖼 Kies foto's of schermfoto's</label>
         </div>
-        <div class="thumbs" id="thumbs"></div>
-        <p class="muted" id="thumbs-hint" hidden>Tik op een foto om hem bij te snijden of te draaien.</p>
-        <label class="check hand-choice" id="hand-wrap" hidden><input type="checkbox" id="hand"> <span>Handgeschreven recept <small class="muted">(eenmalig ongeveer 40 MB laden)</small></span></label>
-        <fieldset class="layout-choice" id="layout-wrap" hidden>
-          <legend>Indeling van de foto</legend>
-          <label class="check"><input type="radio" name="layout" value="auto" checked> Automatisch</label>
-          <label class="check"><input type="radio" name="layout" value="single"> Eén pagina</label>
-          <label class="check"><input type="radio" name="layout" value="double"> Twee pagina's naast elkaar</label>
-        </fieldset>
-        <p><button class="btn primary big" id="ocr-go" type="button" hidden>Recept herkennen</button></p>
+        <div data-photo-step="compleet" hidden>
+          <h2><small>Stap 3</small> Staat het hele recept erop?</h2>
+          <p>Gaat het recept verder op een andere pagina, voeg die dan toe. Tik op een foto om hem opnieuw bij te snijden.</p>
+          <div class="thumbs" id="thumbs"></div>
+          <button class="btn primary big wide" id="photos-ok" type="button">Oké, dit is het hele recept</button>
+          <p class="center">Nog een pagina: <label class="btn link" for="camera">Foto maken</label> <label class="btn link" for="pick">Foto kiezen</label></p>
+        </div>
+        <div data-photo-step="soort" hidden>
+          <h2><small>Stap 4</small> Wat voor tekst is het?</h2>
+          <p>Tik op wat het beste past. Daarna leest de app de tekst.</p>
+          ${choiceRow('📖', 'Gedrukte tekst', 'Uit een boek, tijdschrift of schermfoto', 'href="#" data-kind="auto"')}
+          ${choiceRow('📰', "Twee pagina's naast elkaar", 'Een opengeslagen boek op één foto', 'href="#" data-kind="double"')}
+          ${choiceRow('✍️', 'Handgeschreven', 'De eerste keer laadt de app ongeveer 40 MB', 'href="#" data-kind="hand"')}
+          <p class="center"><button class="btn link" data-kind="single" type="button">Staat de tekst straks door elkaar? Lees hem als één pagina</button></p>
+        </div>
       </section>
 
       <section class="tab-panel" data-panel="tekst">
@@ -174,26 +182,23 @@ export function renderImport(app, header, initialTab) {
       <div class="status" id="status" hidden role="status"><span class="spinner" aria-hidden="true"></span><span id="status-text"></span></div>
 
       <section class="review" id="review" hidden>
-        <h2>Controleer de gevonden tekst</h2>
-        <p class="muted">Controleer de tekst en haal weg wat niet bij het recept hoort. Het woord "Ingrediënten" of "Bereiding" op een eigen regel geldt als kopje: wat eronder staat wordt de ingrediëntenlijst of de bereiding.</p>
-        <div class="unsure" id="unsure" hidden></div>
-        <div class="review-photos" id="review-photos" hidden></div>
-        <textarea id="review-text" rows="14"></textarea>
-        <div class="photo-pick" id="photo-pick" hidden>
-          <h3>Receptfoto</h3>
-          <div class="photo-pick-row">
-            <div class="photo-pick-prev" id="photo-pick-prev"><span class="muted">Geen foto</span></div>
-            <div>
-              <p class="muted" id="photo-pick-text">Staat er een foto van het gerecht op de pagina? Snijd die uit als receptfoto.</p>
-              <p class="actions"><button class="btn" id="photo-cut" type="button">Foto uitsnijden uit de pagina</button> <button class="btn link" id="photo-clear" type="button" hidden>Geen foto</button></p>
-            </div>
-          </div>
+        <div data-review-step="tekst">
+          <h2><small id="review-num"></small> Klopt de tekst?</h2>
+          <p>Verbeter fouten en haal weg wat niet bij het recept hoort. Zet "Ingrediënten" en "Bereiding" elk op een eigen regel, dan weet de app wat waar hoort.</p>
+          <div class="unsure" id="unsure" hidden></div>
+          <div class="review-photos" id="review-photos" hidden></div>
+          <textarea id="review-text" rows="14" aria-label="Gevonden tekst"></textarea>
+          <button class="btn primary big wide" id="review-ok" type="button">Oké, tekst klopt</button>
+          ${ai ? '<button class="btn wide" id="review-ai" type="button">Met Claude omzetten</button>' : ''}
         </div>
-        <p class="actions">
-          <button class="btn" id="review-back" type="button">Vorige</button>
-          <button class="btn primary" id="review-go" type="button">Omzetten naar recept</button>
-          ${ai ? '<button class="btn" id="review-ai" type="button">Met Claude omzetten</button>' : ''}
-        </p>
+        <div data-review-step="gerecht" hidden>
+          <h2><small id="dish-num"></small> Kies een foto van het gerecht</h2>
+          <p id="photo-pick-text"></p>
+          <div class="photo-pick-prev" id="photo-pick-prev"></div>
+          <button class="btn primary big wide" id="dish-ok" type="button">Oké, deze foto gebruiken</button>
+          <button class="btn big wide" id="photo-cut" type="button"></button>
+          <button class="btn link wide" id="dish-none" type="button">Verder zonder foto</button>
+        </div>
       </section>
     </div>`;
 
@@ -202,26 +207,40 @@ export function renderImport(app, header, initialTab) {
   const errorEl = $('#error');
   const reviewEl = $('#review');
   const reviewText = $('#review-text');
+  let cutSource = null; // { file, crop }: foto waaruit je de foto van het gerecht kunt snijden
   let reviewContext = {}; // extra info bij de te controleren tekst (bron, foto)
 
-  // Drie standen: de keuzelijst (tab = null), het scherm van één bron, en de gevonden tekst controleren.
-  let reviewing = false;
+  // De keuzelijst (tab = null), het scherm van één bron, of het controleren van wat gevonden is.
+  // Elk scherm heeft één vraag; pas na een oké komt het volgende.
+  let photoStep = 'kies';  // binnen de bron foto: kies, (bijsnijden in de fotobewerker), compleet, soort
+  let reviewStep = null;   // null, 'tekst' of 'gerecht'
   const backLink = app.querySelector('.topbar a');
-  function show(review = false) {
-    reviewing = review;
-    app.querySelector('.topbar h1').textContent = review ? 'Tekst controleren' : tab ? SOURCES[tab] : 'Recept toevoegen';
+  function show(review = null) {
+    reviewStep = review;
+    app.querySelector('.topbar h1').textContent = tab ? SOURCES[tab] : 'Recept toevoegen';
     backLink.setAttribute('href', tab ? '#/importeren' : '#/');
     $('#rescue').hidden = true;
-    $('#choices').hidden = !!tab || review;
-    // Zonder sleutel is de tip alleen nuttig bij foto's.
-    $('#ai-row').hidden = review || !tab || (!ai && tab !== 'foto');
-    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = review || p.dataset.panel !== tab; });
+    $('#choices').hidden = !!tab || !!review;
+    // Bij foto's komt deze keuze pas als de foto's klaar zijn; zonder sleutel is de tip alleen daar nuttig.
+    $('#ai-row').hidden = !!review || !tab || (tab === 'foto' ? photoStep !== 'compleet' : !ai);
+    app.querySelectorAll('.tab-panel').forEach(p => { p.hidden = !!review || p.dataset.panel !== tab; });
+    app.querySelectorAll('[data-photo-step]').forEach(p => { p.hidden = p.dataset.photoStep !== photoStep; });
     reviewEl.hidden = !review;
+    app.querySelectorAll('[data-review-step]').forEach(p => { p.hidden = p.dataset.reviewStep !== review; });
+    $('#review-num').textContent = tab === 'foto' ? 'Stap 5' : '';
+    $('#dish-num').textContent = tab === 'foto' ? 'Stap 6' : '';
   }
-  function closeReview() { setError(''); show(); window.scrollTo(0, 0); }
-  $('#review-back').onclick = closeReview;
-  // Terug vanuit de controle gaat naar het scherm met je foto's of link, niet helemaal naar de keuzelijst.
-  backLink.onclick = e => { if (reviewing) { e.preventDefault(); if (!busy) closeReview(); } };
+  function goTo(review, step = photoStep) { photoStep = step; setError(''); show(review); window.scrollTo(0, 0); }
+  // Terug gaat steeds één stap terug, en pas vanaf de eerste stap naar de keuzelijst.
+  backLink.onclick = async e => {
+    if (!reviewStep && !(tab === 'foto' && photoStep !== 'kies')) return;
+    e.preventDefault();
+    if (busy) return;
+    if (reviewStep === 'gerecht') goTo('tekst');
+    else if (reviewStep) goTo(null);
+    else if (photoStep === 'soort') goTo(null, 'compleet');
+    else if (await confirmDialog("Opnieuw beginnen met andere foto's?", { ok: 'Opnieuw beginnen', cancel: 'Hier blijven' })) { photos = []; goTo(null, 'kies'); }
+  };
 
   function showTab(id) {
     tab = id;
@@ -253,11 +272,13 @@ export function renderImport(app, header, initialTab) {
     const box = $('#use-ai');
     return !!(box && box.checked);
   };
-  if ($('#use-ai')) $('#use-ai').onchange = e => { localStorage.setItem('useAi', e.target.checked ? '1' : '0'); drawPhotoOptions(); };
+  if ($('#use-ai')) $('#use-ai').onchange = e => { localStorage.setItem('useAi', e.target.checked ? '1' : '0'); };
 
   function setStatus(msg) {
+    const appears = msg && statusEl.hidden;
     statusEl.hidden = !msg;
     $('#status-text').textContent = msg || '';
+    if (appears) statusEl.scrollIntoView({ block: 'nearest' });
   }
   function setError(msg, details) {
     errorEl.hidden = !msg;
@@ -285,10 +306,10 @@ export function renderImport(app, header, initialTab) {
   function showReview(text, ctx = {}) {
     reviewContext = ctx;
     reviewText.value = text;
-    $('#photo-pick').hidden = true;
+    cutSource = null; // alleen bij foto's volgt nog de vraag om een foto van het gerecht
     $('#unsure').hidden = true;
     $('#review-photos').hidden = true;
-    show(true);
+    show('tekst');
     window.scrollTo(0, 0);
   }
 
@@ -361,47 +382,51 @@ export function renderImport(app, header, initialTab) {
 
   // ---------- Foto's ----------
   const thumbs = $('#thumbs');
-  function drawPhotoOptions() {
-    $('#hand-wrap').hidden = !photos.length || useAi();
-    $('#layout-wrap').hidden = !photos.length || useAi() || $('#hand').checked;
-  }
-  $('#hand').onchange = drawPhotoOptions;
   function drawThumbs() {
-    thumbs.innerHTML = photos.map((f, i) => `<figure><button type="button" class="thumb-edit" data-edit="${i}" aria-label="Foto ${i + 1} bijsnijden of draaien"><img src="${URL.createObjectURL(f)}" alt=""><span>✎ Bewerk</span></button><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
-    $('#thumbs-hint').hidden = !photos.length;
-    $('#ocr-go').hidden = !photos.length;
-    drawPhotoOptions();
+    thumbs.innerHTML = photos.map((p, i) => `<figure><button type="button" class="thumb-edit" data-edit="${i}" aria-label="Foto ${i + 1} opnieuw bijsnijden"><img src="${URL.createObjectURL(p.file)}" alt=""><span>✎ Bijsnijden</span></button><button type="button" class="icon-btn" data-rm="${i}" aria-label="Foto ${i + 1} verwijderen">✕</button></figure>`).join('');
   }
+  const cropPhoto = (file, title) => editImage(file, {
+    title: `Stap 2: ${title}`,
+    hint: 'Sleep de hoeken tot alleen het recept in het kader staat. Staat de foto scheef of op zijn kant, draai hem dan recht.',
+    cancel: 'Terug',
+  });
   thumbs.onclick = async e => {
     const i = e.target.closest('[data-rm]')?.dataset.rm;
-    if (i !== undefined) { photos.splice(Number(i), 1); drawThumbs(); return; }
-    const j = e.target.closest('[data-edit]')?.dataset.edit;
-    if (j !== undefined) {
-      const edited = await editImage(photos[Number(j)]);
-      if (edited) { photos[Number(j)] = edited; drawThumbs(); }
+    if (i !== undefined) {
+      photos.splice(Number(i), 1);
+      drawThumbs();
+      if (!photos.length) goTo(null, 'kies');
+      return;
     }
+    const p = photos[e.target.closest('[data-edit]')?.dataset.edit];
+    if (!p) return;
+    const file = await cropPhoto(p.orig, 'foto bijsnijden');
+    if (file) { p.file = file; drawThumbs(); }
   };
+  // Elke foto eerst bijsnijden; pas na oké komt de volgende foto of de volgende stap.
   async function addPhotos(files) {
     let imgs = [...files].filter(f => fileKind(f) === 'image');
-    if (!imgs.length) return;
+    if (!imgs.length || busy) return;
+    if (tab !== 'foto') { photoStep = 'kies'; showTab('foto'); }
+    setError('');
     // iPhone-foto's (HEIC) omzetten voor browsers die ze niet zelf kunnen tonen.
     if (imgs.some(f => /hei[cf]/i.test(f.type || f.name || ''))) setStatus('Foto omzetten…');
     try { imgs = await Promise.all(imgs.map(f => ensureDecodable(f))); }
     catch (e) { console.warn(e); setError('Deze foto kan niet worden geopend. Probeer hem als JPEG te bewaren.'); return; }
-    setStatus('');
-    photos.push(...imgs);
-    showTab('foto');
-    drawThumbs();
+    finally { setStatus(''); }
+    for (let i = 0; i < imgs.length; i++) {
+      const file = await cropPhoto(imgs[i], imgs.length > 1 ? `foto ${i + 1} van ${imgs.length} bijsnijden` : 'foto bijsnijden');
+      if (!page.isConnected) return;
+      if (!file) break; // Terug: deze en de volgende foto's niet toevoegen
+      photos.push({ orig: imgs[i], file });
+    }
+    if (photos.length) { drawThumbs(); goTo(null, 'compleet'); }
   }
-  // Na het maken van een foto direct de bewerker openen om bij te snijden of te draaien.
-  $('#camera').onchange = async e => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
-    const edited = await editImage(f);
-    addPhotos([edited || f]);
-  };
-  $('#pick').onchange = e => { addPhotos(e.target.files); e.target.value = ''; };
+  $('#camera').onchange = $('#pick').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addPhotos(files); };
+  let photoKind = 'auto';
+  const readPhotos = () => run(() => importImages(photos.map(p => p.file)));
+  $('#photos-ok').onclick = () => { if (useAi()) readPhotos(); else goTo(null, 'soort'); };
+  app.querySelectorAll('[data-kind]').forEach(b => { b.onclick = e => { e.preventDefault(); photoKind = b.dataset.kind; readPhotos(); }; });
 
   // Handschrift: de foto komt naast de tekst te staan, met een lijst van woorden om na te kijken.
   async function importHandwriting(files, ctx) {
@@ -417,9 +442,8 @@ export function renderImport(app, header, initialTab) {
     ph.hidden = false;
     ph.innerHTML = files.map((f, i) => `<img src="${URL.createObjectURL(f)}" alt="Foto ${i + 1} van het handgeschreven recept">`).join('');
     // Geen voorstel voor een receptfoto: op een receptkaartje staat meestal geen gerecht. Zelf uitsnijden kan wel.
-    $('#photo-pick').hidden = false;
     cutSource = { file: files[0], crop: null };
-    showPickedPhoto(ctx);
+    showPickedPhoto();
   }
 
   async function importImages(files, ctx = {}) {
@@ -429,24 +453,25 @@ export function renderImport(app, header, initialTab) {
       for (const f of files.slice(0, 8)) images.push(await imageToBase64(f));
       return finishWithAi({ images }, ctx);
     }
-    if (tab === 'foto' && $('#hand').checked) return importHandwriting(files, ctx);
-    const layout = app.querySelector('input[name=layout]:checked')?.value || 'auto';
-    const res = await ocrUpright(files, setStatus, { layout });
+    const kind = tab === 'foto' ? photoKind : 'auto';
+    if (kind === 'hand') return importHandwriting(files, ctx);
+    const res = await ocrUpright(files, setStatus, { layout: kind });
     const text = res.text;
     files = res.files;
     if (!text.trim()) throw new Error('Er is geen tekst gevonden op de foto. Probeer een scherpere foto, recht van boven en met goed licht.');
     showReview(text, ctx);
     await offerPhotoCut(files, ctx);
   }
-  $('#ocr-go').onclick = () => run(() => importImages(photos));
 
   // ---------- Receptfoto uit de pagina ----------
-  let cutSource = null; // { file, crop }
-  function showPickedPhoto(ctx) {
-    const prev = $('#photo-pick-prev');
-    prev.innerHTML = ctx.photo ? `<img src="${ctx.photo}" alt="Receptfoto">` : '<span class="muted">Geen foto</span>';
-    $('#photo-clear').hidden = !ctx.photo;
-    $('#photo-cut').textContent = ctx.photo ? 'Uitsnede aanpassen' : 'Foto uitsnijden uit de pagina';
+  function showPickedPhoto() {
+    const { photo } = reviewContext;
+    $('#photo-pick-prev').innerHTML = photo ? `<img src="${photo}" alt="Foto van het gerecht">` : '';
+    $('#photo-pick-prev').hidden = $('#dish-ok').hidden = !photo;
+    $('#photo-pick-text').textContent = photo ? 'Deze foto komt boven het recept te staan. Klopt de uitsnede?'
+      : 'Staat er een foto van het gerecht op de pagina? Dan kun je die uitsnijden voor boven het recept.';
+    $('#photo-cut').textContent = photo ? 'Uitsnede aanpassen' : 'Foto uitsnijden uit de pagina';
+    $('#photo-cut').classList.toggle('primary', !photo);
   }
   async function cropToDataUrl(file, crop) {
     const f = await ensureDecodable(file);
@@ -461,9 +486,8 @@ export function renderImport(app, header, initialTab) {
     return c.toDataURL('image/jpeg', 0.85);
   }
   async function offerPhotoCut(files, ctx) {
-    $('#photo-pick').hidden = false;
     cutSource = { file: files[0], crop: null };
-    showPickedPhoto(ctx);
+    showPickedPhoto();
     if (ctx.photo) return;
     // Voorstel: het grootste stuk zonder tekst dat wel beeld bevat.
     for (let i = 0; i < files.length; i++) {
@@ -471,32 +495,32 @@ export function renderImport(app, header, initialTab) {
       if (crop) {
         cutSource = { file: files[i], crop };
         ctx.photo = await cropToDataUrl(files[i], crop);
-        $('#photo-pick-text').textContent = 'Deze foto stond op de pagina. Klopt de uitsnede niet, pas hem dan aan.';
         break;
       }
     }
-    showPickedPhoto(ctx);
+    showPickedPhoto();
   }
   $('#photo-cut').onclick = async () => {
     if (!cutSource) return;
     const ctx = reviewContext;
     const file = cutSource.file;
     const edited = await editImage(file, {
-      title: 'Receptfoto uitsnijden',
+      title: 'Foto van het gerecht',
       crop: file === cutSource.file ? cutSource.crop : null,
       hint: 'Sleep de hoeken rond de foto van het gerecht.',
     });
     if (!edited) return;
     ctx.photo = await resizeImage(edited);
     cutSource = { file, crop: null };
-    $('#photo-pick-text').textContent = 'Deze foto komt bij het recept.';
-    showPickedPhoto(ctx);
+    showPickedPhoto();
   };
-  $('#photo-clear').onclick = () => {
-    reviewContext.photo = '';
-    $('#photo-pick-text').textContent = 'Geen receptfoto. Je kunt er later altijd een toevoegen.';
-    showPickedPhoto(reviewContext);
+  const finishReview = () => run(() => finishFromText(reviewText.value, reviewContext));
+  $('#review-ok').onclick = () => {
+    if (!reviewText.value.trim()) { setError('Er staat geen tekst om om te zetten.'); return; }
+    if (cutSource) goTo('gerecht'); else finishReview();
   };
+  $('#dish-ok').onclick = finishReview;
+  $('#dish-none').onclick = () => { reviewContext.photo = ''; showPickedPhoto(); finishReview(); };
 
   // ---------- Tekst ----------
   $('#text-go').onclick = () => run(async () => {
@@ -580,7 +604,6 @@ export function renderImport(app, header, initialTab) {
   };
 
   // ---------- Controleren ----------
-  $('#review-go').onclick = () => run(() => finishFromText(reviewText.value, reviewContext));
   if ($('#review-ai')) $('#review-ai').onclick = () => run(() => finishWithAi({ text: reviewText.value, pageUrl: reviewContext.source || '' }, reviewContext));
 
   // ---------- Meerdere tegelijk ----------

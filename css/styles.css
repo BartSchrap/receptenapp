@@ -327,7 +327,6 @@ body.has-timers #toast { bottom: 130px; }
 .settings details { margin-top: 12px; }
 .inline-form { display: flex; gap: 8px; }
 .inline-form input { flex: 1; min-width: 0; }
-.photo-buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .thumbs figure { position: relative; margin: 0; width: 110px; height: 140px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
 .thumbs img { width: 100%; height: 100%; object-fit: cover; }
@@ -341,7 +340,6 @@ body.has-timers #toast { bottom: 130px; }
 .error { margin: 16px 0; padding: 14px 18px; border-radius: var(--radius); border: 1px solid var(--danger); color: var(--danger); }
 .error p { margin: 0; }
 .error details { margin-top: 8px; color: var(--muted); font-size: .85rem; }
-.review { margin-top: 24px; }
 .import.busy .tab-panel, .import.busy .review { opacity: .5; pointer-events: none; }
 .import.drop { outline: 3px dashed var(--accent2); outline-offset: 6px; border-radius: var(--radius); }
 .import-banner { padding: 12px 16px; border-radius: var(--radius); background: var(--accent-soft); font-weight: 600; }
@@ -351,7 +349,7 @@ body.has-timers #toast { bottom: 130px; }
 body.no-scroll { overflow: hidden; }
 .img-editor { position: fixed; inset: 0; z-index: 100; background: #111; color: #fff; display: flex; flex-direction: column;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-.ie-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; }
+.ie-top { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
 .ie-top strong { font-family: var(--serif); font-size: 1.1rem; text-align: center; }
 .img-editor .btn:not(.primary) { background: #2a2a2a; border-color: #444; color: #fff; }
 .img-editor .btn.link { background: none; border: none; color: #ffb59a; }
@@ -377,13 +375,8 @@ body.no-scroll { overflow: hidden; }
 .ie-fine { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
 .ie-fine input { width: 180px; min-height: 0; padding: 0; border: 0; background: none; accent-color: #ffb59a; }
 .ie-deg { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
-.ie-hint { text-align: center; color: #bbb; font-size: .85rem; margin: 4px 12px 12px; }
 .thumb-edit { all: unset; display: block; width: 100%; height: 100%; cursor: pointer; position: relative; }
 .thumb-edit span { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px; background: rgba(0,0,0,.55); color: #fff; font-size: .8rem; text-align: center; }
-.layout-choice { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px 12px; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
-.layout-choice legend { font-size: .85rem; color: var(--muted); padding: 0 4px; }
-.layout-choice input[type=radio] { width: 20px; height: 20px; min-height: 0; margin: 0 8px 0 0; accent-color: var(--accent2); }
-.layout-choice label { display: inline-flex; align-items: center; }
 
 /* Voorbeeld van ingrediënten en stappen in het formulier */
 .list-preview:empty { display: none; }
@@ -404,13 +397,11 @@ body.no-scroll { overflow: hidden; }
 .card-source { color: var(--muted); font-size: .8rem; margin-top: 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 /* Receptfoto uit de pagina */
-.photo-pick { margin-top: 16px; }
-.photo-pick h3 { margin: 0 0 8px; font-size: 1rem; }
-.photo-pick-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
-.photo-pick-prev { width: 160px; height: 120px; border-radius: 12px; background: var(--line); display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
-.photo-pick-prev img { width: 100%; height: 100%; object-fit: cover; }
-.photo-pick-row p { margin: 0 0 8px; }
-.ie-hint { text-align: center; margin: 4px 0; color: #fff; opacity: .85; font-size: .9rem; }
+.photo-pick-prev { width: 100%; height: 240px; border-radius: 12px; background: var(--line); display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+.photo-pick-prev img { width: 100%; height: 100%; object-fit: contain; }
+.ie-hint { text-align: center; margin: 4px auto 8px; padding: 0 16px; max-width: 620px; color: #fff; font-size: 1.05rem; }
+.ie-ok { padding: 10px 16px 16px; }
+.ie-ok .btn { display: flex; width: 100%; max-width: 480px; margin: 0 auto; }
 
 /* Bladwijzer-uitleg */
 .bookmark-help { margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--surface); }
@@ -473,8 +464,6 @@ body.no-scroll { overflow: hidden; }
 #select-mode.active { background: var(--accent2); color: var(--accent2-text); }
 
 /* Handgeschreven recepten */
-.hand-choice { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
-.hand-choice input { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent2); flex: none; }
 .unsure { border: 1px solid #c77700; border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
 .unsure p { margin: 0 0 6px; }
 .unsure ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -582,6 +571,9 @@ input:not([type=checkbox], [type=radio], [type=range]):focus, select:focus, text
 .choice small { display: block; color: var(--muted); font-size: .95rem; }
 .choice-icon { font-size: 1.7rem; }
 .choice-go { margin-left: auto; font-size: 1.6rem; color: var(--accent2); }
-.import .btn.wide { width: 100%; }
+.import .btn.wide { width: 100%; margin: 6px 0; }
+.import h2 small { display: block; font: 700 .85rem var(--font); color: var(--accent2); }
+.import h2 small:empty { display: none; }
+.import [data-photo-step="soort"] .btn.link { white-space: normal; }
 .import > .error { margin-top: 0; scroll-margin-top: 90px; }
 .center { text-align: center; }
