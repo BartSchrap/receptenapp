@@ -37,7 +37,7 @@ function rotated(src, quarter, fine) {
   return c;
 }
 
-export function editImage(input, { title = 'Foto bewerken', crop: startCrop = null, hint = '' } = {}) {
+export function editImage(input, { title = 'Foto bijsnijden', crop: startCrop = null, hint = 'Sleep de hoeken om weg te laten wat je niet nodig hebt.', ok = 'Oké, foto klopt', cancel = 'Annuleren' } = {}) {
   return new Promise(async (resolve) => {
     let src;
     try { src = await loadSource(input); } catch (e) { resolve(null); return; }
@@ -53,11 +53,10 @@ export function editImage(input, { title = 'Foto bewerken', crop: startCrop = nu
     overlay.setAttribute('aria-label', title);
     overlay.innerHTML = `
       <div class="ie-top">
-        <button type="button" class="btn" data-act="cancel">Annuleren</button>
+        <button type="button" class="btn" data-act="cancel">${cancel}</button>
         <strong>${title}</strong>
-        <button type="button" class="btn primary" data-act="done">Klaar</button>
       </div>
-      ${hint ? `<p class="ie-hint">${hint}</p>` : ''}
+      <p class="ie-hint">${hint}</p>
       <div class="ie-stage">
         <div class="ie-frame">
           <canvas class="ie-canvas"></canvas>
@@ -75,7 +74,7 @@ export function editImage(input, { title = 'Foto bewerken', crop: startCrop = nu
         <button type="button" class="btn" data-act="right" aria-label="Rechtsom draaien">Draai ⟳</button>
         <button type="button" class="btn link" data-act="reset">Herstel</button>
       </div>
-      <p class="ie-hint">Sleep de hoeken of randen om bij te snijden. Sleep in het kader om het te verplaatsen.</p>`;
+      <div class="ie-ok"><button type="button" class="btn primary big" data-act="done">${ok}</button></div>`;
     document.body.appendChild(overlay);
     document.body.classList.add('no-scroll');
 
