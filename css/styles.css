@@ -572,3 +572,9 @@ input:not([type=checkbox], [type=radio], [type=range]):focus, select:focus, text
   .topbar-actions:has(> :nth-child(4)) { flex: 1 0 100%; }
   .topbar-actions:has(> :nth-child(4)) .btn { flex: 1; }
 }
+
+/* ---------- Welkom en aanmelden ---------- */
+.welcome, .signin { max-width: 480px; }
+.welcome { padding-top: 48px; }
+.welcome .btn, .signin form > .btn { display: flex; width: 100%; margin: 12px 0; }
+.signin form > .btn.link { margin: 4px 0; white-space: normal; }

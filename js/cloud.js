@@ -625,7 +625,7 @@ export let linkLoginError = '';
   history.replaceState(null, '', location.pathname + location.search + '#/instellingen');
   if (p.get('error')) {
     linkLoginError = /expired/i.test(p.get('error_code') || p.get('error_description') || '')
-      ? 'Deze inloglink is verlopen. Vraag hieronder een code aan.'
+      ? 'Deze inloglink is verlopen. Log in met je wachtwoord of vraag een nieuwe link aan.'
       : (p.get('error_description') || 'Inloggen via de link is mislukt.').replace(/\+/g, ' ');
     return;
   }
