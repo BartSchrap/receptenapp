@@ -9,6 +9,7 @@ import { ownRecipeWords } from './handwriting.js';
 import { aiAvailable, aiExtract } from './ai.js';
 import { confirmDialog } from './dialog.js';
 import { editImage } from './imageedit.js';
+import { PICTURE_ICON } from './icons.js';
 import { bookmarkletUrl, readBookmarkData } from './bookmarklet.js';
 import { bulkState, addItems, removeItem, runBulk, stopBulk, summary, renderBulkItems } from './bulk.js';
 
@@ -63,7 +64,7 @@ export function renderImport(app, header, initialTab) {
       <div class="error" id="error" role="alert" hidden></div>
       <div id="rescue" hidden>
         ${choiceRow('📋', 'Kopieer de tekst', 'Kopieer het recept op de site en plak het hier', 'href="#/importeren/tekst"')}
-        ${choiceRow('🖼', "Gebruik schermfoto's", 'De app leest de tekst van de foto', 'href="#/importeren/foto"')}
+        ${choiceRow(PICTURE_ICON, "Gebruik schermfoto's", 'De app leest de tekst van de foto', 'href="#/importeren/foto"')}
         ${choiceRow('⭐', 'Gebruik de bladwijzer', 'Eenmalig instellen, handig als je vaak recepten van deze site haalt', 'href="#" id="rescue-bookmark"')}
         <p class="center"><a class="btn link" id="rescue-open" target="_blank" rel="noopener">Open de pagina</a> <button class="btn link" id="rescue-retry" type="button">Andere link proberen</button></p>
       </div>
@@ -119,7 +120,7 @@ export function renderImport(app, header, initialTab) {
           <h2><small>Stap 1</small> Maak of kies een foto</h2>
           <p>Zorg voor goed licht en houd je toestel recht boven het recept. Hierna snijd je de foto bij.</p>
           <label class="btn primary big wide" for="camera">📷 Foto maken</label>
-          <label class="btn big wide" for="pick">🖼 Kies foto's of schermfoto's</label>
+          <label class="btn big wide" for="pick">${PICTURE_ICON} Kies foto's of schermfoto's</label>
         </div>
         <div data-photo-step="compleet" hidden>
           <h2><small>Stap 3</small> Staat het hele recept erop?</h2>

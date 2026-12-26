@@ -6,6 +6,7 @@ import {
 import { renderCookMode, leaveCookMode } from './cook.js';
 import { renderIngredientList, stepItems, stepBar } from './render.js';
 import { confirmDialog } from './dialog.js';
+import { TRASH_ICON, TIMER_ICON, shareIcon } from './icons.js';
 import { SAMPLE_RECIPES } from './sample.js';
 import { renderImport, takeImportDraft } from './import.js';
 import { getSettings, saveSettings } from './importers.js';
@@ -206,13 +207,6 @@ function viewToggle(view) {
   </div>`;
 }
 
-// Prullenbak als eigen tekening: de emoji 🗑 wordt niet in elke browser als plaatje getoond.
-// Opmaak zit in de svg zelf, zodat het icoon ook klopt met een oudere stylesheet uit de cache.
-const TRASH_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
-
-// Twee mensen in één effen kleur (petrol, net als de accentknoppen), voor delen met een kring.
-const shareIcon = (size, style = '') => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent2);${style}" aria-hidden="true"><circle cx="8.5" cy="8" r="3.7"/><path d="M1.5 19.5v-1.7c0-3 3.1-4.6 7-4.6s7 1.6 7 4.6v1.7z"/><path d="M14 4.7a3.7 3.7 0 1 1 0 6.6 5.6 5.6 0 0 0 0-6.6z"/><path d="M15.4 13.2c4 0 7.1 1.6 7.1 4.6v1.7h-5.2v-1.7c0-1.9-.7-3.4-1.9-4.6z"/></svg>`;
-
 function recipeCard({ r, where }) {
   const t = totalTime(r);
   const foreign = cloud.isForeign(r);
@@ -229,7 +223,7 @@ function recipeCard({ r, where }) {
         <h3>${esc(r.title)}</h3>
         <div class="card-meta">
           ${r.category ? `<span>${esc(r.category)}</span>` : ''}
-          ${t ? `<span>⏱ ${formatMinutes(t)}</span>` : ''}
+          ${t ? `<span>${TIMER_ICON} ${formatMinutes(t)}</span>` : ''}
           ${stars(r.rating)}
         </div>
         ${foreign ? `<div class="card-source shared-by">Van ${esc(cloud.ownerName(r))}</div>` : r.source ? `<div class="card-source">Bron: ${esc(sourceLabel(r.source))}</div>` : ''}
