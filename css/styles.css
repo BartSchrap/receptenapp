@@ -161,7 +161,7 @@ select { -webkit-appearance: none; appearance: none; background-image: linear-gr
 .card-img .placeholder { display: grid; place-items: center; height: 100%; font: 700 3rem var(--serif); color: var(--accent); opacity: .5; }
 .fav-badge { position: absolute; top: 8px; right: 8px; background: var(--surface); color: #d6336c; border-radius: 999px; width: 30px; height: 30px; display: grid; place-items: center; }
 .card-body { padding: 12px 14px 14px; }
-.card-body h3 { margin: 0 0 6px; font-size: 1.1rem; }
+.card-body h3 { font-family: var(--font); margin: 0 0 6px; font-size: 1.1rem; }
 .card-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: .85rem; }
 .card-where { color: var(--accent2); font-size: .8rem; margin-top: 6px; }
 .stars { color: #b87400; letter-spacing: 1px; }
